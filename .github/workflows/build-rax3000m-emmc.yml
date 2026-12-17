@@ -177,15 +177,25 @@ jobs:
           PY
 
       - name: Configure RAX3000M target
+        shell: bash
         run: |
+          set -euo pipefail
+
           cat > .config <<'EOF'
           CONFIG_TARGET_mediatek=y
           CONFIG_TARGET_mediatek_filogic=y
-          CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_cmcc_rax3000m=y
+          CONFIG_TARGET_mediatek_filogic_DEVICE_cmcc_rax3000m=y
           EOF
+
           rm -rf tmp/
           make defconfig
-          grep -q '^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_cmcc_rax3000m=y$' .config
+
+          echo "===== RAX3000M configuration ====="
+          grep -E '^CONFIG_TARGET_(mediatek|mediatek_filogic)' .config
+
+          grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_cmcc_rax3000m=y$' .config
+
+          echo "RAX3000M target configuration verified."
 
       - name: Download sources
         run: |
