@@ -54,6 +54,31 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
+      - name: Apply temporary WeeChat dependency workaround
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          makefile = Path("package/feeds/luci/luci-app-weechat/Makefile")
+          text = makefile.read_text()
+          old = "LUCI_DEPENDS:=+luci-base +weechat +rpcd-mod-ucode"
+          new = "LUCI_DEPENDS:=+luci-base +weechat-full +rpcd-mod-ucode"
+
+          count = text.count(old)
+          if count != 1:
+              raise SystemExit(
+                  f"Expected exactly one WeeChat dependency line, found {count}"
+              )
+
+          makefile.write_text(text.replace(old, new, 1))
+          check = makefile.read_text()
+          if new not in check or old in check:
+              raise SystemExit("WeeChat dependency workaround verification failed")
+
+          print("Runner-only workaround applied: luci-app-weechat now depends on weechat-full.")
+          PY
+
       - name: Remove only Hot and Critical thermal trips in runner
         shell: bash
         run: |
@@ -158,6 +183,7 @@ jobs:
           CONFIG_TARGET_mediatek_filogic=y
           CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_cmcc_rax3000m=y
           EOF
+          rm -rf tmp/
           make defconfig
           grep -q '^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_cmcc_rax3000m=y$' .config
 
