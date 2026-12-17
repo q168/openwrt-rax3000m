@@ -147,7 +147,6 @@ jobs:
               if required not in result:
                   raise SystemExit(f"Required Active trip missing: {required}")
 
-          print("Removed only Hot 120C and Critical 125C; Active 60/85/115C retained.")
           patch.write_text(result)
           print("Removed only Hot 120C and Critical 125C; Active 60/85/115C retained.")
           PY
