@@ -93,63 +93,45 @@ jobs:
                       f"{name}: expected exactly one matching block, found {count}"
                   )
 
-          # Remove blocks from their patch hunk and adjust that hunk's
-          # added-line count so the unified diff remains valid.
-          lines = text.splitlines(keepends=True)
-          hunk_re = re.compile(
-              r"^(@@ -\d+(?:,\d+)? \+\d+,)(\d+)( @@.*)$"
-          )
-          removed = set()
+          # Remove each exact block and decrement the added-line count
+          # in the unified-diff hunk that contains it.
+          for name, block in blocks.items():
+              pos = text.find(block)
+              if pos < 0:
+                  raise SystemExit(f"Could not find {name} in patch text")
 
-          i = 0
-          while i < len(lines):
-              match = hunk_re.match(lines[i])
+              hunk_start = text.rfind("@@ ", 0, pos)
+              if hunk_start < 0:
+                  raise SystemExit(f"Could not find hunk header for {name}")
+
+              header_end = text.find("\\n", hunk_start)
+              if header_end < 0 or header_end > pos:
+                  raise SystemExit(f"Malformed hunk header for {name}")
+
+              header = text[hunk_start:header_end]
+              match = re.match(
+                  r"^(@@ -\\d+(?:,\\d+)? \\+\\d+,)(\\d+)( @@.*)$",
+                  header
+              )
               if not match:
-                  i += 1
-                  continue
+                  raise SystemExit(f"Unsupported hunk header: {header}")
 
-              header_index = i
-              j = i + 1
-              while j < len(lines) and not lines[j].startswith("@@ "):
-                  if lines[j].startswith("--- a/") or lines[j].startswith("diff --git "):
-                      break
-                  j += 1
+              removed_line_count = len(block.splitlines())
+              new_count = int(match.group(2)) - removed_line_count
+              if new_count < 0:
+                  raise SystemExit("Invalid hunk line count after edit")
 
-              body = "".join(lines[i + 1:j])
-              changed = False
+              updated_header = (
+                  match.group(1) + str(new_count) + match.group(3)
+              )
+              text = (
+                  text[:hunk_start]
+                  + updated_header
+                  + text[header_end:pos]
+                  + text[pos + len(block):]
+              )
 
-              for name, block in blocks.items():
-                  if name in removed:
-                      continue
-                  if block in body:
-                      body = body.replace(block, "", 1)
-                      removed.add(name)
-                      changed = True
-
-              if changed:
-                  old_count = int(match.group(2))
-                  removed_lines = sum(
-                      block.count("\n")
-                      for name, block in blocks.items()
-                      if name in removed and block not in body
-                  )
-                  # Count only the lines actually removed from this hunk.
-                  original_body = "".join(lines[header_index + 1:j])
-                  actual_removed = len(original_body.splitlines()) - len(body.splitlines())
-                  new_count = old_count - actual_removed
-                  if new_count < 0:
-                      raise SystemExit("Invalid hunk line count after edit")
-                  lines[header_index] = (
-                      match.group(1) + str(new_count) + match.group(3) + "\n"
-                  )
-                  lines[header_index + 1:j] = body.splitlines(keepends=True)
-              i = j
-
-          if removed != set(blocks):
-              missing = sorted(set(blocks) - removed)
-              raise SystemExit(f"Could not locate target block(s) in a patch hunk: {missing}")
-
-          result = "".join(lines)
+          result = text
           for forbidden in ("cpu_trip_crit: crit", "cpu_trip_hot: hot"):
               if forbidden in result:
                   raise SystemExit(f"Target trip remains in patch: {forbidden}")
@@ -165,6 +147,7 @@ jobs:
               if required not in result:
                   raise SystemExit(f"Required Active trip missing: {required}")
 
+          print("Removed only Hot 120C and Critical 125C; Active 60/85/115C retained.")
           patch.write_text(result)
           print("Removed only Hot 120C and Critical 125C; Active 60/85/115C retained.")
           PY
