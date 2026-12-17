@@ -104,13 +104,13 @@ jobs:
               if hunk_start < 0:
                   raise SystemExit(f"Could not find hunk header for {name}")
 
-              header_end = text.find("\\n", hunk_start)
+              header_end = text.find("\n", hunk_start)
               if header_end < 0 or header_end > pos:
                   raise SystemExit(f"Malformed hunk header for {name}")
 
               header = text[hunk_start:header_end]
               match = re.match(
-                  r"^(@@ -\\d+(?:,\\d+)? \\+\\d+,)(\\d+)( @@.*)$",
+                  r"^(@@ -\d+(?:,\d+)? \+\d+,)(\d+)( @@.*)$",
                   header
               )
               if not match:
