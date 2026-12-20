@@ -348,7 +348,7 @@ jobs:
           fi
 
           awk 'NF {print $1}' "$MANIFEST" | sort -u > reports/installed-packages.txt
-          find bin/packages -type f -name '*.apk' -printf '%f\n' | sort -u > reports/generated-apks.txt
+          find bin -type f -name '*.apk' -printf '%f\n' | sort -u > reports/generated-apks.txt
           cp required-packages.txt reports/
           cp .config reports/build-config.txt
           cp "$MANIFEST" reports/firmware.manifest
