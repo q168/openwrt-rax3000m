@@ -364,7 +364,7 @@ jobs:
               FAILED=1
             fi
 
-            if grep -Eq "^\${pkg}-[^/]*\\.apk$" reports/generated-apks.txt; then
+            if grep -Eq "^${pkg}-[^/]*\\.apk$" reports/generated-apks.txt; then
               echo "[OK] APK generated: $pkg"
             else
               echo "[MISSING] APK output: $pkg"
