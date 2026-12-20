@@ -319,8 +319,10 @@ jobs:
             FAILED=1
           fi
 
-          if grep -q '^CONFIG_PACKAGE_wpad-basic-mbedtls=y
-
+          if grep -q '^CONFIG_PACKAGE_wpad-basic-mbedtls=y$' .config; then
+            echo "[ERROR] Conflicting wpad-basic-mbedtls selected; mesh build requires wpad-mesh-mbedtls."
+            FAILED=1
+          fi
           if [ "$FAILED" -ne 0 ]; then
             echo "Required package configuration is incomplete."
             exit 1
@@ -328,7 +330,7 @@ jobs:
 
           echo "===== RAX3000M target configuration ====="
           grep -E '^CONFIG_TARGET_(mediatek|mediatek_filogic)' .config
-          grep -E '^CONFIG_PACKAGE_(luci-app-mwan3|luci-i18n-mwan3-zh-cn|kmod-fs-f2fs|exfat-mkfs|exfat-fsck|dosfstools|btrfs-progs)=' .config
+          grep -E '^CONFIG_PACKAGE_(luci-app-mwan3|kmod-fs-f2fs|exfat-mkfs|exfat-fsck|dosfstools|btrfs-progs)=' .config
 
           grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_cmcc_rax3000m=y$' .config
           echo "RAX3000M target and custom package configuration generated."
