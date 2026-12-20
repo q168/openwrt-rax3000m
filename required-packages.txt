@@ -1,5 +1,6 @@
 # Required packages for CMCC RAX3000M (OpenWrt 25.12.6)
 # Exact package names required in the final firmware manifest and APK build output.
+# Wireless: wpad-mbedtls is required by mesh11sd on OpenWrt 25.12.
 # Dependencies are included intentionally so the build fails if any requested item is absent.
 
 apk-mbedtls
