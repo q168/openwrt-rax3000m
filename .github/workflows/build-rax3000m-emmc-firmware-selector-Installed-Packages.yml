@@ -207,8 +207,8 @@ jobs:
           CONFIG_PACKAGE_logd=y
           CONFIG_PACKAGE_mtd=y
           CONFIG_PACKAGE_netifd=y
-          # Firmware Selector's nftables virtual package uses the default no-JSON variant.
-          CONFIG_PACKAGE_nftables-nojson=y
+          # Select the JSON-enabled concrete nftables package variant.
+          CONFIG_PACKAGE_nftables-json=y
           CONFIG_PACKAGE_odhcp6c=y
           CONFIG_PACKAGE_odhcpd-ipv6only=y
           CONFIG_PACKAGE_ppp=y
@@ -234,8 +234,8 @@ jobs:
           required_packages=(
             apk-mbedtls base-files ca-bundle dnsmasq dropbear firewall4 fitblk fstools
             kmod-crypto-hw-safexcel kmod-gpio-button-hotplug kmod-leds-gpio
-            kmod-nft-offload nftables-nojson kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware
-            kmod-usb3 libustream-mbedtls logd mtd netifd nftables odhcp6c
+            kmod-nft-offload nftables-json kmod-mt7915e kmod-mt7981-firmware mt7981-wo-firmware
+            kmod-usb3 libustream-mbedtls logd mtd netifd odhcp6c
             odhcpd-ipv6only ppp ppp-mod-pppoe procd-ujail uboot-envtools uci
             uclient-fetch urandom-seed urngd wpad-basic-mbedtls e2fsprogs f2fsck
             mkf2fs luci luci-app-attendedsysupgrade
