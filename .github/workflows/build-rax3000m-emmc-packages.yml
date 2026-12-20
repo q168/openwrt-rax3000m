@@ -379,17 +379,32 @@ jobs:
           while IFS= read -r pkg; do
             [[ -z "$pkg" || "$pkg" =~ ^[[:space:]]*# ]] && continue
 
-            if grep -Fxq "$pkg" reports/installed-packages.txt; then
-              echo "[OK] in firmware: $pkg"
+            manifest_pkg="$pkg"
+            apk_pkg="$pkg"
+
+            # Kconfig symbols can differ from the final APK/manifest names.
+            case "$pkg" in
+              libgcc)
+                manifest_pkg="libgcc1"
+                apk_pkg="libgcc1"
+                ;;
+              libustream-mbedtls)
+                manifest_pkg="libustream-mbedtls20201210"
+                apk_pkg="libustream-mbedtls20201210"
+                ;;
+            esac
+
+            if grep -Fxq "$manifest_pkg" reports/installed-packages.txt; then
+              echo "[OK] in firmware: $pkg ($manifest_pkg)"
             else
-              echo "[MISSING] from firmware: $pkg"
+              echo "[MISSING] from firmware: $pkg (expected $manifest_pkg)"
               FAILED=1
             fi
 
-            if grep -Eq "^${pkg}-[^/]*\\.apk$" reports/generated-apks.txt; then
-              echo "[OK] APK generated: $pkg"
+            if grep -Eq "^${apk_pkg}-[^/]*\\.apk$" reports/generated-apks.txt; then
+              echo "[OK] APK generated: $pkg ($apk_pkg)"
             else
-              echo "[MISSING] APK output: $pkg"
+              echo "[MISSING] APK output: $pkg (expected $apk_pkg)"
               FAILED=1
             fi
           done < required-packages.txt
