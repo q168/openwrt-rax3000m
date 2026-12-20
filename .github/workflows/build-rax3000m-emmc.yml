@@ -185,10 +185,18 @@ jobs:
           CONFIG_TARGET_mediatek=y
           CONFIG_TARGET_mediatek_filogic=y
           CONFIG_TARGET_mediatek_filogic_DEVICE_cmcc_rax3000m=y
+
+          # Build the device-specific initramfs recovery image.
+          CONFIG_TARGET_ROOTFS_INITRAMFS=y
           EOF
 
           rm -rf tmp/
           make defconfig
+
+          if ! grep -Fxq 'CONFIG_TARGET_ROOTFS_INITRAMFS=y' .config; then
+            echo '::error::Recovery image configuration was removed by make defconfig.'
+            exit 1
+          fi
 
           echo "===== RAX3000M configuration ====="
           grep -E '^CONFIG_TARGET_(mediatek|mediatek_filogic)' .config
@@ -208,9 +216,19 @@ jobs:
       - name: Check build outputs
         shell: bash
         run: |
+          set -euo pipefail
           OUT="bin/targets/mediatek/filogic"
           test -d "$OUT"
           find "$OUT" -maxdepth 1 -type f -printf '%f\n' | sort
+
+          RECOVERY="$OUT/openwrt-mediatek-filogic-cmcc_rax3000m-initramfs-recovery.itb"
+          if [ ! -s "$RECOVERY" ]; then
+            echo '::error::Missing RAX3000M initramfs recovery image!'
+            echo 'Available image files:'
+            find "$OUT" -maxdepth 1 -type f -printf '%f\n' | sort
+            exit 1
+          fi
+          echo "[OK] Recovery image generated: $RECOVERY"
           find "$OUT" -maxdepth 1 -type f -name '*sysupgrade.itb' -print -quit | grep -q .
           find "$OUT" -maxdepth 1 -type f -name '*emmc*' -print -quit | grep -q .
 
@@ -220,6 +238,7 @@ jobs:
           name: rax3000m-25.12.6-fix-emmc-${{ github.run_number }}
           path: |
             bin/targets/mediatek/filogic/*sysupgrade.itb
+            bin/targets/mediatek/filogic/*initramfs-recovery.itb
             bin/targets/mediatek/filogic/*emmc*
           if-no-files-found: error
           compression-level: 0
