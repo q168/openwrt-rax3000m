@@ -229,40 +229,6 @@ jobs:
           rm -rf tmp/
           make defconfig
 
-          echo "===== RAX3000M configuration ====="
-          grep -E '^CONFIG_TARGET_(mediatek|mediatek_filogic)' .config
-
-          grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_cmcc_rax3000m=y
-
-      - name: Download sources
-        run: |
-          make download -j"$(nproc)" V=s
-
-      - name: Build firmware
-        run: |
-          make -j"$(nproc)" V=s
-
-      - name: Check build outputs
-        shell: bash
-        run: |
-          OUT="bin/targets/mediatek/filogic"
-          test -d "$OUT"
-          find "$OUT" -maxdepth 1 -type f -printf '%f\n' | sort
-          find "$OUT" -maxdepth 1 -type f -name '*sysupgrade.itb' -print -quit | grep -q .
-          find "$OUT" -maxdepth 1 -type f -name '*emmc*' -print -quit | grep -q .
-
-      - name: Upload firmware and eMMC boot artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: rax3000m-25.12.6-fix-emmc-firmware-selector-installed-packages-${{ github.run_number }}
-          path: |
-            bin/targets/mediatek/filogic/*sysupgrade.itb
-            bin/targets/mediatek/filogic/*emmc*
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14
- .config
-
           # Fail early if any requested installable package was dropped by Kconfig.
           required_packages=(
             apk-mbedtls base-files ca-bundle dnsmasq dropbear firewall4 fitblk fstools
@@ -280,7 +246,11 @@ jobs:
             fi
           done
 
-          echo "RAX3000M target and Firmware Selector package configuration verified."
+
+          echo "===== RAX3000M configuration ====="
+          grep -E '^CONFIG_TARGET_(mediatek|mediatek_filogic)' .config
+
+          grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_cmcc_rax3000m=y' .config
 
       - name: Download sources
         run: |
