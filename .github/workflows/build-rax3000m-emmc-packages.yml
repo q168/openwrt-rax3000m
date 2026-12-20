@@ -8,6 +8,7 @@ on:
     paths:
       - ".github/workflows/build-rax3000m-emmc.yml"
       - ".github/workflows/build-rax3000m-emmc-packages.yml"
+      - "required-packages.txt"
       - "target/linux/mediatek/patches-6.12/117-complete-mt7981b-dtsi.patch"
       - "target/linux/mediatek/image/filogic.mk"
       - "target/linux/mediatek/dts/**"
@@ -220,7 +221,7 @@ jobs:
           CONFIG_PACKAGE_urngd=y
 
           # Wireless
-          CONFIG_PACKAGE_wpad-mbedtls=y
+          CONFIG_PACKAGE_wpad-mesh-mbedtls=y
           CONFIG_PACKAGE_kmod-mt7915e=y
           CONFIG_PACKAGE_kmod-mt7981-firmware=y
           CONFIG_PACKAGE_mt7981-wo-firmware=y
@@ -244,7 +245,8 @@ jobs:
           CONFIG_PACKAGE_kmod-fs-f2fs=y
           CONFIG_PACKAGE_kmod-fs-vfat=y
           CONFIG_PACKAGE_ntfs-3g=y
-          CONFIG_PACKAGE_exfatprogs=y
+          CONFIG_PACKAGE_exfat-mkfs=y
+          CONFIG_PACKAGE_exfat-fsck=y
           CONFIG_PACKAGE_dosfstools=y
           CONFIG_PACKAGE_btrfs-progs=y
 
@@ -288,6 +290,112 @@ jobs:
 
           rm -rf tmp/
           make defconfig
+
+          echo "===== Verify every required package survived defconfig ====="
+          FAILED=0
+          while IFS= read -r pkg; do
+            [[ -z "$pkg" || "$pkg" == \\#* ]] && continue
+            if grep -Fxq "CONFIG_PACKAGE_${pkg}=y" .config; then
+              echo "[OK] config: ${pkg}"
+            else
+              echo "[ERROR] required package was removed or unavailable: ${pkg}"
+              FAILED=1
+            fi
+          done < required-packages.txt
+
+          if grep -q '^CONFIG_PACKAGE_wpad-basic-mbedtls=y          grep -E '^CONFIG_TARGET_(mediatek|mediatek_filogic)' .config
+          grep -E '^CONFIG_PACKAGE_(luci-app-mwan3|luci-i18n-mwan3-zh-cn|kmod-fs-f2fs|exfatprogs|dosfstools|btrfs-progs)=' .config || true
+
+          grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_cmcc_rax3000m=y$' .config
+          echo "RAX3000M target and custom package configuration generated."
+
+      - name: Download sources
+        run: |
+          make download -j"$(nproc)" V=s
+
+      - name: Build firmware
+        run: |
+          make -j"$(nproc)" V=s
+
+      - name: Check build outputs and verify required packages
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          OUT="bin/targets/mediatek/filogic"
+          mkdir -p reports
+          test -d "$OUT"
+          find "$OUT" -maxdepth 1 -type f -printf '%f\n' | sort
+          find "$OUT" -maxdepth 1 -type f -name '*sysupgrade.itb' -print -quit | grep -q .
+          find "$OUT" -maxdepth 1 -type f -name '*emmc*' -print -quit | grep -q .
+
+          MANIFEST="$(find "$OUT" -maxdepth 1 -type f -name '*.manifest' -print -quit)"
+          if [ -z "$MANIFEST" ]; then
+            echo "ERROR: Firmware package manifest not found in $OUT"
+            ls -la "$OUT"
+            exit 1
+          fi
+
+          awk 'NF {print $1}' "$MANIFEST" | sort -u > reports/installed-packages.txt
+          find bin/packages -type f -name '*.apk' -printf '%f\n' | sort -u > reports/generated-apks.txt
+          cp required-packages.txt reports/
+          cp .config reports/build-config.txt
+          cp "$MANIFEST" reports/firmware.manifest
+
+          FAILED=0
+          while IFS= read -r pkg; do
+            [[ -z "$pkg" || "$pkg" == \\#* ]] && continue
+
+            if grep -Fxq "$pkg" reports/installed-packages.txt; then
+              echo "[OK] in firmware: $pkg"
+            else
+              echo "[MISSING] from firmware: $pkg"
+              FAILED=1
+            fi
+
+            if grep -Eq "^\${pkg}-[^/]*\\.apk$" reports/generated-apks.txt; then
+              echo "[OK] APK generated: $pkg"
+            else
+              echo "[MISSING] APK output: $pkg"
+              FAILED=1
+            fi
+          done < required-packages.txt
+
+          if [ "$FAILED" -ne 0 ]; then
+            echo "ERROR: One or more required packages were not built or included."
+            exit 1
+          fi
+
+          echo "SUCCESS: every required package was built and included in the firmware."
+
+      - name: Upload firmware and eMMC boot artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rax3000m-25.12.6-fix-emmc-${{ github.run_number }}
+          path: |
+            bin/targets/mediatek/filogic/*sysupgrade.itb
+            bin/targets/mediatek/filogic/*emmc*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Upload package verification reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rax3000m-package-reports-${{ github.run_number }}
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 14
+ .config; then
+            echo "[ERROR] Conflicting wpad-basic-mbedtls selected; mesh build requires wpad-mesh-mbedtls."
+            FAILED=1
+          fi
+
+          if [ "$FAILED" -ne 0 ]; then
+            echo "Required package configuration is incomplete."
+            exit 1
+          fi
 
           echo "===== RAX3000M target configuration ====="
           grep -E '^CONFIG_TARGET_(mediatek|mediatek_filogic)' .config
