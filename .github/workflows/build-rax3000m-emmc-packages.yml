@@ -208,7 +208,7 @@ jobs:
           CONFIG_PACKAGE_logd=y
           CONFIG_PACKAGE_mtd=y
           CONFIG_PACKAGE_netifd=y
-          CONFIG_PACKAGE_nftables=y
+          CONFIG_PACKAGE_nftables-json=y
           CONFIG_PACKAGE_odhcp6c=y
           CONFIG_PACKAGE_odhcpd-ipv6only=y
           CONFIG_PACKAGE_ppp=y
@@ -221,6 +221,9 @@ jobs:
           CONFIG_PACKAGE_urngd=y
 
           # Wireless
+          # The target profile defaults to wpad-basic-mbedtls; explicitly disable it
+          # so the requested full wpad-mbedtls variant survives make defconfig.
+          # CONFIG_PACKAGE_wpad-basic-mbedtls is not set
           CONFIG_PACKAGE_wpad-mbedtls=y
           CONFIG_PACKAGE_kmod-mt7915e=y
           CONFIG_PACKAGE_kmod-mt7981-firmware=y

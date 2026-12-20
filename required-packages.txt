@@ -21,7 +21,7 @@ libustream-mbedtls
 logd
 mtd
 netifd
-nftables
+nftables-json
 odhcp6c
 odhcpd-ipv6only
 ppp
