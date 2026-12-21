@@ -1,0 +1,245 @@
+name: Build RAX3000M eMMC firmware
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - rax3000m-25.12.7-fix
+    paths:
+      - ".github/workflows/build-rax3000m-emmc.yml"
+      - "target/linux/mediatek/patches-6.12/117-complete-mt7981b-dtsi.patch"
+      - "target/linux/mediatek/image/filogic.mk"
+      - "target/linux/mediatek/dts/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rax3000m-emmc-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build CMCC RAX3000M
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout source branch
+        uses: actions/checkout@v4
+        with:
+          ref: rax3000m-25.12.7-fix
+          fetch-depth: 1
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android
+          sudo rm -rf /opt/ghc /usr/local/share/boost
+          df -h /
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang flex bison g++ gawk gcc-multilib \
+            g++-multilib gettext git libncurses-dev libssl-dev \
+            python3 python3-setuptools python3-dev rsync swig \
+            unzip zlib1g-dev file wget curl ccache libelf-dev \
+            ecj fastjar java-propose-classpath xsltproc
+          sudo apt-get clean
+          sudo rm -rf /var/lib/apt/lists/*
+
+      - name: Update and install feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Apply temporary WeeChat dependency workaround
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          makefile = Path("package/feeds/luci/luci-app-weechat/Makefile")
+          text = makefile.read_text()
+          old = "LUCI_DEPENDS:=+luci-base +weechat +rpcd-mod-ucode"
+          new = "LUCI_DEPENDS:=+luci-base +weechat-full +rpcd-mod-ucode"
+
+          count = text.count(old)
+          if count != 1:
+              raise SystemExit(
+                  f"Expected exactly one WeeChat dependency line, found {count}"
+              )
+
+          makefile.write_text(text.replace(old, new, 1))
+          check = makefile.read_text()
+          if new not in check or old in check:
+              raise SystemExit("WeeChat dependency workaround verification failed")
+
+          print("Runner-only workaround applied: luci-app-weechat now depends on weechat-full.")
+          PY
+
+      - name: Remove only Hot and Critical thermal trips in runner
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          patch = Path(
+              "target/linux/mediatek/patches-6.12/117-complete-mt7981b-dtsi.patch"
+          )
+          text = patch.read_text()
+
+          blocks = {
+              "Critical 125C": (
+                  "+\t\t\t\tcpu_trip_crit: crit {\n"
+                  "+\t\t\t\t\ttemperature = <125000>;\n"
+                  "+\t\t\t\t\thysteresis = <2000>;\n"
+                  "+\t\t\t\t\ttype = \"critical\";\n"
+                  "+\t\t\t\t};\n"
+                  "+\n"
+              ),
+              "Hot 120C": (
+                  "+\t\t\t\tcpu_trip_hot: hot {\n"
+                  "+\t\t\t\t\ttemperature = <120000>;\n"
+                  "+\t\t\t\t\thysteresis = <2000>;\n"
+                  "+\t\t\t\t\ttype = \"hot\";\n"
+                  "+\t\t\t\t};\n"
+                  "+\n"
+              ),
+          }
+
+          # Require each exact block once before changing anything.
+          for name, block in blocks.items():
+              count = text.count(block)
+              if count != 1:
+                  raise SystemExit(
+                      f"{name}: expected exactly one matching block, found {count}"
+                  )
+
+          # Remove each exact block and decrement the added-line count
+          # in the unified-diff hunk that contains it.
+          for name, block in blocks.items():
+              pos = text.find(block)
+              if pos < 0:
+                  raise SystemExit(f"Could not find {name} in patch text")
+
+              hunk_start = text.rfind("@@ ", 0, pos)
+              if hunk_start < 0:
+                  raise SystemExit(f"Could not find hunk header for {name}")
+
+              header_end = text.find("\n", hunk_start)
+              if header_end < 0 or header_end > pos:
+                  raise SystemExit(f"Malformed hunk header for {name}")
+
+              header = text[hunk_start:header_end]
+              match = re.match(
+                  r"^(@@ -\d+(?:,\d+)? \+\d+,)(\d+)( @@.*)$",
+                  header
+              )
+              if not match:
+                  raise SystemExit(f"Unsupported hunk header: {header}")
+
+              removed_line_count = len(block.splitlines())
+              new_count = int(match.group(2)) - removed_line_count
+              if new_count < 0:
+                  raise SystemExit("Invalid hunk line count after edit")
+
+              updated_header = (
+                  match.group(1) + str(new_count) + match.group(3)
+              )
+              text = (
+                  text[:hunk_start]
+                  + updated_header
+                  + text[header_end:pos]
+                  + text[pos + len(block):]
+              )
+
+          result = text
+          for forbidden in ("cpu_trip_crit: crit", "cpu_trip_hot: hot"):
+              if forbidden in result:
+                  raise SystemExit(f"Target trip remains in patch: {forbidden}")
+
+          for required in (
+              "cpu_trip_active_high: active-high",
+              "cpu_trip_active_med: active-med",
+              "cpu_trip_active_low: active-low",
+              "temperature = <115000>;",
+              "temperature = <85000>;",
+              "temperature = <60000>;",
+          ):
+              if required not in result:
+                  raise SystemExit(f"Required Active trip missing: {required}")
+
+          patch.write_text(result)
+          print("Removed only Hot 120C and Critical 125C; Active 60/85/115C retained.")
+          PY
+
+      - name: Configure RAX3000M target
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cat > .config <<'EOF'
+          CONFIG_TARGET_mediatek=y
+          CONFIG_TARGET_mediatek_filogic=y
+          CONFIG_TARGET_mediatek_filogic_DEVICE_cmcc_rax3000m=y
+
+          # Build the device-specific initramfs recovery image.
+          CONFIG_TARGET_ROOTFS_INITRAMFS=y
+          EOF
+
+          rm -rf tmp/
+          make defconfig
+
+          if ! grep -Fxq 'CONFIG_TARGET_ROOTFS_INITRAMFS=y' .config; then
+            echo '::error::Recovery image configuration was removed by make defconfig.'
+            exit 1
+          fi
+
+          echo "===== RAX3000M configuration ====="
+          grep -E '^CONFIG_TARGET_(mediatek|mediatek_filogic)' .config
+
+          grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_cmcc_rax3000m=y$' .config
+
+          echo "RAX3000M target configuration verified."
+
+      - name: Download sources
+        run: |
+          make download -j"$(nproc)" V=s
+
+      - name: Build firmware
+        run: |
+          make -j"$(nproc)" V=s
+
+      - name: Check build outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="bin/targets/mediatek/filogic"
+          test -d "$OUT"
+          find "$OUT" -maxdepth 1 -type f -printf '%f\n' | sort
+
+          RECOVERY="$OUT/openwrt-mediatek-filogic-cmcc_rax3000m-initramfs-recovery.itb"
+          if [ ! -s "$RECOVERY" ]; then
+            echo '::error::Missing RAX3000M initramfs recovery image!'
+            echo 'Available image files:'
+            find "$OUT" -maxdepth 1 -type f -printf '%f\n' | sort
+            exit 1
+          fi
+          echo "[OK] Recovery image generated: $RECOVERY"
+          find "$OUT" -maxdepth 1 -type f -name '*sysupgrade.itb' -print -quit | grep -q .
+          find "$OUT" -maxdepth 1 -type f -name '*emmc*' -print -quit | grep -q .
+
+      - name: Upload firmware and eMMC boot artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rax3000m-25.12.7-fix-emmc-${{ github.run_number }}
+          path: |
+            bin/targets/mediatek/filogic/*sysupgrade.itb
+            bin/targets/mediatek/filogic/*initramfs-recovery.itb
+            bin/targets/mediatek/filogic/*emmc*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
