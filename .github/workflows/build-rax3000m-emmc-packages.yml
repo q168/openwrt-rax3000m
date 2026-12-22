@@ -2,6 +2,9 @@ name: Build RAX3000M eMMC firmware (custom packages)
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches:
+      - rax3000m-25.12.7-fix
   push:
     branches:
       - rax3000m-25.12.7-fix
