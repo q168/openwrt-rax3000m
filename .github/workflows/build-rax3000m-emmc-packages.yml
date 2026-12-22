@@ -9,6 +9,8 @@ on:
       - ".github/workflows/build-rax3000m-emmc.yml"
       - ".github/workflows/build-rax3000m-emmc-packages.yml"
       - "required-packages.txt"
+      - "recovery-packages.txt"
+      - "scripts/build-recovery-cpio.sh"
       - "target/linux/mediatek/patches-6.12/117-complete-mt7981b-dtsi.patch"
       - "target/linux/mediatek/image/filogic.mk"
       - "target/linux/mediatek/dts/**"
@@ -206,6 +208,7 @@ jobs:
 
           # Build the device-specific initramfs recovery image.
           CONFIG_TARGET_ROOTFS_INITRAMFS=y
+          CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y
 
           # Base system
           CONFIG_PACKAGE_apk-mbedtls=y
@@ -309,11 +312,22 @@ jobs:
           CONFIG_PACKAGE_mesh11sd=y
           EOF
 
+          printf 'CONFIG_EXTERNAL_CPIO="%s"\\n' "$GITHUB_WORKSPACE/recovery-rootfs.cpio" >> .config
+
           rm -rf tmp/
           make defconfig
 
           if ! grep -Fxq 'CONFIG_TARGET_ROOTFS_INITRAMFS=y' .config; then
             echo '::error::Recovery image configuration was removed by make defconfig.'
+            exit 1
+          fi
+          if ! grep -Fxq 'CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y' .config; then
+            echo '::error::Separate initramfs is not enabled for the MediaTek target.'
+            exit 1
+          fi
+          if ! grep -Fxq "CONFIG_EXTERNAL_CPIO=\"$GITHUB_WORKSPACE/recovery-rootfs.cpio\"" .config; then
+            echo '::error::External recovery CPIO path was not preserved by make defconfig.'
+            grep '^CONFIG_EXTERNAL_CPIO=' .config || true
             exit 1
           fi
 
@@ -368,6 +382,11 @@ jobs:
       - name: Download sources
         run: |
           make download -j"$(nproc)" V=s
+
+      - name: Build minimal Recovery CPIO with OpenWrt package installer
+        run: |
+          make package/compile -j"$(nproc)" V=s
+          bash scripts/build-recovery-cpio.sh
 
       - name: Build firmware
         run: |
