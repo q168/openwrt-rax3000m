@@ -312,7 +312,7 @@ jobs:
           CONFIG_PACKAGE_mesh11sd=y
           EOF
 
-          printf 'CONFIG_EXTERNAL_CPIO="%s"\\n' "$GITHUB_WORKSPACE/recovery-rootfs.cpio" >> .config
+          printf 'CONFIG_EXTERNAL_CPIO="%s"\n' "$GITHUB_WORKSPACE/recovery-rootfs.cpio" >> .config
 
           rm -rf tmp/
           make defconfig
