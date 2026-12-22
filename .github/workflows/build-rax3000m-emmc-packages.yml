@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - rax3000m-25.12.7-fix
+      - feature/rax3000m-external-cpio-recovery
     paths:
       - ".github/workflows/build-rax3000m-emmc.yml"
       - ".github/workflows/build-rax3000m-emmc-packages.yml"
@@ -410,6 +411,14 @@ jobs:
             exit 1
           fi
           echo "[OK] Recovery image generated: $RECOVERY"
+          test -s recovery-rootfs.cpio
+          MKIMAGE="staging_dir/host/bin/mkimage"
+          test -x "$MKIMAGE"
+          "$MKIMAGE" -l "$RECOVERY" | tee reports/recovery-fit-inspection.txt
+          if ! grep -Eiq 'ramdisk|initrd' reports/recovery-fit-inspection.txt; then
+            echo '::error::Recovery FIT does not show a ramdisk/initrd component.'
+            exit 1
+          fi
           find "$OUT" -maxdepth 1 -type f -name '*sysupgrade.itb' -print -quit | grep -q .
           find "$OUT" -maxdepth 1 -type f -name '*emmc*' -print -quit | grep -q .
 
