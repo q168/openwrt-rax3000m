@@ -416,6 +416,10 @@ jobs:
           # already been installed. Prepare those prerequisites explicitly.
           make tools/install -j"$(nproc)" V=s
           make toolchain/install -j"$(nproc)" V=s
+          # Kernel packages (for example gpio-button-hotplug) depend on the
+          # configured kernel tree. Build it first; the final firmware build
+          # will reuse these outputs rather than compiling them again.
+          make target/linux/compile -j"$(nproc)" V=s
           make package/compile -j"$(nproc)" V=s
           bash scripts/build-recovery-cpio.sh
 
