@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="${GITHUB_WORKSPACE:-$(pwd)}"
+RUN_TMP="${RUNNER_TEMP:-/tmp}"
+PACKAGE_LIST="$ROOT/recovery-packages.txt"
+RECOVERY_ROOT="$RUN_TMP/rax3000m-recovery-root"
+INSTALL_LIST_DIR="$RUN_TMP/rax3000m-recovery-install-files"
+RECOVERY_CPIO="$ROOT/recovery-rootfs.cpio"
+
+test -s "$PACKAGE_LIST"
+rm -rf "$RECOVERY_ROOT" "$INSTALL_LIST_DIR"
+mkdir -p "$RECOVERY_ROOT" "$INSTALL_LIST_DIR" "$ROOT/reports"
+
+# OpenWrt package/install reads package names from .install files.
+# Generate temporary lists and use the official APK rootfs installer to
+# resolve dependencies, package ABI suffixes, and the matching kernel version.
+install_files=()
+while IFS= read -r pkg || [[ -n "$pkg" ]]; do
+  [[ -z "$pkg" || "$pkg" =~ ^[[:space:]]*# ]] && continue
+  [[ "$pkg" =~ ^[a-zA-Z0-9+_.-]+$ ]] || {
+    echo "::error::Invalid recovery package name: $pkg"
+    exit 1
+  }
+  install_file="$INSTALL_LIST_DIR/$pkg.install"
+  printf '%s\n' "$pkg" > "$install_file"
+  install_files+=("$install_file")
+done < "$PACKAGE_LIST"
+
+(("${#install_files[@]}" > 0)) || {
+  echo "::error::Recovery package list is empty."
+  exit 1
+}
+
+# Use a separate target directory. Clear the package-install stamp before
+# this recovery-only install and again afterward, so the normal full rootfs
+# installation still runs in the subsequent complete firmware build.
+mapfile -t install_stamps < <(find "$ROOT/staging_dir"/target-* -path '*/stamp/.package_install' -type f 2>/dev/null || true)
+if (("${#install_stamps[@]}" > 0)); then
+  rm -f "${install_stamps[@]}"
+fi
+
+PACKAGE_INSTALL_FILES="$(printf '%s ' "${install_files[@]}")"
+make -j1 package/install \
+  "TARGET_DIR=$RECOVERY_ROOT" \
+  "PACKAGE_INSTALL_FILES=$PACKAGE_INSTALL_FILES" \
+  V=s
+
+mapfile -t install_stamps < <(find "$ROOT/staging_dir"/target-* -path '*/stamp/.package_install' -type f 2>/dev/null || true)
+if (("${#install_stamps[@]}" > 0)); then
+  rm -f "${install_stamps[@]}"
+fi
+
+# External CPIO replaces the normal initramfs source. Include OpenWrt's
+# generic /init entrypoint in the archive itself.
+INIT_SOURCE="$ROOT/target/linux/generic/other-files/init"
+test -s "$INIT_SOURCE"
+install -D -m 0755 "$INIT_SOURCE" "$RECOVERY_ROOT/init"
+
+# Fail early if the essential boot and remote-management files are absent.
+for required in \
+  "$RECOVERY_ROOT/init" \
+  "$RECOVERY_ROOT/sbin/procd" \
+  "$RECOVERY_ROOT/etc/init.d/dropbear" \
+  "$RECOVERY_ROOT/usr/sbin/dropbear"; do
+  if [[ ! -e "$required" ]]; then
+    echo "::error::Recovery rootfs is missing required path: $required"
+    exit 1
+  fi
+done
+
+CPIO="$ROOT/staging_dir/host/bin/cpio"
+test -x "$CPIO"
+rm -f "$RECOVERY_CPIO"
+(
+  cd "$RECOVERY_ROOT"
+  find . -print | LC_ALL=C sort | "$CPIO" --reproducible -o -H newc -R 0:0
+) > "$RECOVERY_CPIO"
+
+test -s "$RECOVERY_CPIO"
+cp "$PACKAGE_LIST" "$ROOT/reports/recovery-packages.txt"
+sha256sum "$RECOVERY_CPIO" | tee "$ROOT/reports/recovery-rootfs-cpio.sha256"
+du -h "$RECOVERY_CPIO" | tee "$ROOT/reports/recovery-rootfs-cpio-size.txt"
+echo "Recovery CPIO created: $RECOVERY_CPIO"
