@@ -25,10 +25,11 @@ jobs:
     timeout-minutes: 360
 
     steps:
-      - name: Checkout source branch
+      - name: Checkout official OpenWrt source
         uses: actions/checkout@v4
         with:
-          ref: rax3000m-25.12.7-fix
+          repository: openwrt/openwrt
+          ref: 9b2171e9c4934faed2e074f9075c26686b55b505
           fetch-depth: 1
 
       - name: Free disk space
