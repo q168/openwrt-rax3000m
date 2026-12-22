@@ -5,12 +5,13 @@ ROOT="${GITHUB_WORKSPACE:-$(pwd)}"
 RUN_TMP="${RUNNER_TEMP:-/tmp}"
 PACKAGE_LIST="$ROOT/recovery-packages.txt"
 RECOVERY_ROOT="$RUN_TMP/rax3000m-recovery-root"
+RECOVERY_ROOTFS_BASE="$RUN_TMP/rax3000m-recovery-rootfs-base"
 INSTALL_LIST_DIR="$RUN_TMP/rax3000m-recovery-install-files"
 RECOVERY_CPIO="$ROOT/recovery-rootfs.cpio"
 
 test -s "$PACKAGE_LIST"
-rm -rf "$RECOVERY_ROOT" "$INSTALL_LIST_DIR"
-mkdir -p "$RECOVERY_ROOT" "$INSTALL_LIST_DIR" "$ROOT/reports"
+rm -rf "$RECOVERY_ROOT" "$RECOVERY_ROOTFS_BASE" "$INSTALL_LIST_DIR"
+mkdir -p "$RECOVERY_ROOT" "$RECOVERY_ROOTFS_BASE" "$INSTALL_LIST_DIR" "$ROOT/reports"
 
 # OpenWrt package/install reads package names from .install files.
 # Generate temporary lists and use the official APK rootfs installer to
@@ -43,6 +44,7 @@ fi
 PACKAGE_INSTALL_FILES="$(printf '%s ' "${install_files[@]}")"
 make -j1 package/install \
   "TARGET_DIR=$RECOVERY_ROOT" \
+  "TARGET_ROOTFS_DIR=$RECOVERY_ROOTFS_BASE" \
   "PACKAGE_INSTALL_FILES=$PACKAGE_INSTALL_FILES" \
   V=s
 
