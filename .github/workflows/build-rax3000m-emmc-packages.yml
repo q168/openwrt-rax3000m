@@ -336,10 +336,13 @@ jobs:
           CONFIG_PACKAGE_mesh11sd=y
           EOF
 
-          printf 'CONFIG_EXTERNAL_CPIO="%s"\n' "$GITHUB_WORKSPACE/recovery-rootfs.cpio" >> .config
-
           rm -rf tmp/
           make defconfig
+
+          # This is a string consumed by kernel-defaults.mk rather than a
+          # normal package-selection symbol. Set it after defconfig so Kconfig
+          # cannot discard the runner-generated path.
+          printf 'CONFIG_EXTERNAL_CPIO="%s"\n' "$GITHUB_WORKSPACE/recovery-rootfs.cpio" >> .config
 
           if ! grep -Fxq 'CONFIG_TARGET_ROOTFS_INITRAMFS=y' .config; then
             echo '::error::Recovery image configuration was removed by make defconfig.'
@@ -350,7 +353,7 @@ jobs:
             exit 1
           fi
           if ! grep -Fxq "CONFIG_EXTERNAL_CPIO=\"$GITHUB_WORKSPACE/recovery-rootfs.cpio\"" .config; then
-            echo '::error::External recovery CPIO path was not preserved by make defconfig.'
+            echo '::error::External recovery CPIO path is missing after explicit assignment.'
             grep '^CONFIG_EXTERNAL_CPIO=' .config || true
             exit 1
           fi
@@ -409,6 +412,10 @@ jobs:
 
       - name: Build minimal Recovery CPIO with OpenWrt package installer
         run: |
+          # package/compile assumes the host tools and target toolchain have
+          # already been installed. Prepare those prerequisites explicitly.
+          make tools/install -j"$(nproc)" V=s
+          make toolchain/install -j"$(nproc)" V=s
           make package/compile -j"$(nproc)" V=s
           bash scripts/build-recovery-cpio.sh
 
