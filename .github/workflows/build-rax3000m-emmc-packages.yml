@@ -458,7 +458,7 @@ jobs:
           FAILED=0
           while IFS= read -r pkg; do
             [[ -z "$pkg" || "$pkg" =~ ^[[:space:]]*# ]] && continue
-            if awk -v p="$pkg" 'BEGIN { RS=""; FS="\\n" } { for (i=1; i<=NF; i++) if ($i=="P:" p) found=1 } END { exit !found }' "$DB"; then
+            if grep -Fxq "P:$pkg" "$DB"; then
               echo "[OK] Recovery APK installed: $pkg"
             else
               echo "[ERROR] Recovery APK missing: $pkg"
@@ -537,7 +537,6 @@ jobs:
           import gzip
           import lzma
           import re
-          import shutil
           import subprocess
           import sys
           from pathlib import Path
@@ -545,12 +544,12 @@ jobs:
           image = Path(sys.argv[1])
           dumpimage = sys.argv[2]
           listing = subprocess.check_output([dumpimage, "-l", str(image)], text=True)
-          blocks = re.split(r"(?=\\s*Image \\d+ \\()", listing)
+          blocks = re.split(r"(?=\s*Image \d+ \()", listing)
           selected = None
           for block in blocks:
-              if re.search(r"Type:\\s*RAMDisk Image", block, re.I):
-                  index = re.search(r"Image (\\d+) \\(", block)
-                  compression = re.search(r"Compression:\\s*(\\w+)", block, re.I)
+              if re.search(r"Type:\s*RAMDisk Image", block, re.I):
+                  index = re.search(r"Image (\d+) \(", block)
+                  compression = re.search(r"Compression:\s*(\w+)", block, re.I)
                   if not index or not compression:
                       raise SystemExit("RAMDisk FIT entry lacks index or compression metadata")
                   selected = (int(index.group(1)), compression.group(1).lower())
