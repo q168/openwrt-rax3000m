@@ -478,13 +478,23 @@ jobs:
           done
 
           MODULES="$ROOT/lib/modules"
+          module_available() {
+            local module="$1"
+            if find "$MODULES" -type f -name "$module" -print -quit | grep -q .; then
+              return 0
+            fi
+            # Some kernel configurations may link a driver into the kernel
+            # rather than ship it as a loadable .ko file.
+            local builtin="${module%.ko}"
+            find "$MODULES" -name modules.builtin -type f -exec grep -Fq "$builtin" {} \; -print -quit | grep -q .
+          }
           for module in xhci-hcd.ko xhci-mtk-hcd.ko usb-storage.ko uas.ko \
                         scsi_mod.ko scsi_common.ko sd_mod.ko mt7915e.ko \
                         ext4.ko jbd2.ko mbcache.ko exfat.ko fat.ko vfat.ko; do
-            if find "$MODULES" -type f -name "$module" -print -quit | grep -q .; then
-              echo "[OK] Recovery module: $module"
+            if module_available "$module"; then
+              echo "[OK] Recovery kernel driver: $module"
             else
-              echo "[ERROR] Recovery module missing: $module"
+              echo "[ERROR] Recovery kernel driver missing: $module"
               FAILED=1
             fi
           done
