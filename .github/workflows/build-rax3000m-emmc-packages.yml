@@ -586,7 +586,11 @@ jobs:
           elif compression == "gzip":
               decoded = gzip.decompress(raw)
           elif compression in ("none", "uncompressed"):
-              decoded = raw
+              # OpenWrt pre-compresses initrd.cpio with xz before embedding.
+              if raw.startswith(bytes.fromhex("fd377a585a00")):
+                  decoded = lzma.decompress(raw, format=lzma.FORMAT_XZ)
+              else:
+                  decoded = raw
           else:
               raise SystemExit(f"Unsupported Recovery ramdisk compression: {compression}")
           extracted.write_bytes(decoded)
@@ -594,7 +598,30 @@ jobs:
           if decoded != expected:
               raise SystemExit("FIT ramdisk contents do not match recovery-rootfs.cpio")
           print(f"FIT ramdisk index={index}, compression={compression}")
-          print(f"Verified exact CPIO match: {len(decoded)} bytes")
+          print(f"Verified exact CPIO match after OpenWrt XZ decoding: {len(decoded)} bytes")
+
+          # Inspect the actual base DTB embedded in the Recovery FIT.
+          fdt_match = None
+          for block in blocks:
+              idx = re.search(r"Image (\d+) \(", block)
+              if idx and re.search(r"Type:\s*Flat Device Tree", block, re.I):
+                  fdt_match = int(idx.group(1))
+                  break
+          if fdt_match is None:
+              raise SystemExit("No base DTB found in Recovery FIT")
+          fdt_bin = Path("reports/recovery-fit-base.dtb")
+          fdt_text = Path("reports/recovery-fit-base.dts")
+          subprocess.run([dumpimage, "-T", "flat_dt", "-p", str(fdt_match), "-o", str(fdt_bin), str(image)], check=True)
+          with fdt_text.open("w") as output:
+              subprocess.run(["staging_dir/host/bin/dtc", "-I", "dtb", "-O", "dts", str(fdt_bin)], check=True, stdout=output)
+          dts = fdt_text.read_text()
+          for forbidden in ("cpu_trip_crit", "cpu_trip_hot", "temperature = <125000>", "temperature = <120000>"):
+              if forbidden in dts:
+                  raise SystemExit(f"Forbidden thermal trip remains in final FIT DTB: {forbidden}")
+          for required in ("cpu_trip_active_high", "cpu_trip_active_med", "cpu_trip_active_low", "temperature = <115000>", "temperature = <85000>", "temperature = <60000>"):
+              if required not in dts:
+                  raise SystemExit(f"Required Active thermal trip missing from final FIT DTB: {required}")
+          print("Verified final FIT DTB thermal trips: Active 60/85/115C only; Hot/Critical absent.")
           PY
           sha256sum recovery-rootfs.cpio reports/recovery-fit-ramdisk.cpio | tee reports/recovery-fit-cpio-sha256.txt
           find "$OUT" -maxdepth 1 -type f -name '*sysupgrade.itb' -print -quit | grep -q .
