@@ -56,15 +56,24 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: q168/openwrt-rax3000m
-          ref: 42ddb29e042a0d042fdab319177ef59ff0f3b4bc
+          ref: feature/rax3000m-external-cpio-recovery
           path: .build-metadata
-          sparse-checkout: required-packages.txt
+          sparse-checkout: |
+            required-packages.txt
+            recovery-packages.txt
+            scripts/build-recovery-cpio.sh
           sparse-checkout-cone-mode: false
 
       - name: Install package verification list
         run: |
           test -s .build-metadata/required-packages.txt
+          test -s .build-metadata/recovery-packages.txt
+          test -s .build-metadata/scripts/build-recovery-cpio.sh
           cp .build-metadata/required-packages.txt required-packages.txt
+          cp .build-metadata/recovery-packages.txt recovery-packages.txt
+          mkdir -p scripts
+          cp .build-metadata/scripts/build-recovery-cpio.sh scripts/build-recovery-cpio.sh
+          chmod +x scripts/build-recovery-cpio.sh
 
       - name: Free disk space
         run: |
