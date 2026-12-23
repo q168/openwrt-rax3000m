@@ -40,6 +40,18 @@ jobs:
           ref: 9b2171e9c4934faed2e074f9075c26686b55b505
           fetch-depth: 1
 
+      - name: Initialize diagnostic reports
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          {
+            date -u
+            uname -a
+            df -h /
+            free -h || true
+          } 2>&1 | tee reports/00-runner-environment.log
+
       - name: Restore project package verification list
         uses: actions/checkout@v4
         with:
@@ -76,26 +88,6 @@ jobs:
         run: |
           ./scripts/feeds update -a
           ./scripts/feeds install -a
-
-      - name: Make External CPIO work with separate ramdisk
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-
-          path = Path("include/kernel-defaults.mk")
-          text = path.read_text()
-          old = "( cd $(if $(1),$(1),$(TARGET_DIR)); find . | LC_ALL=C sort | $(STAGING_DIR_HOST)/bin/cpio --reproducible -o -H newc -R 0:0 > $(KERNEL_BUILD_DIR)/initrd$(2).cpio );"
-          new = "$(if $(call qstrip,$(CONFIG_EXTERNAL_CPIO)), $(CP) $(CONFIG_EXTERNAL_CPIO) $(KERNEL_BUILD_DIR)/initrd$(2).cpio;, ( cd $(if $(1),$(1),$(TARGET_DIR)); find . | LC_ALL=C sort | $(STAGING_DIR_HOST)/bin/cpio --reproducible -o -H newc -R 0:0 > $(KERNEL_BUILD_DIR)/initrd$(2).cpio );)"
-          count = text.count(old)
-          if count != 1:
-              raise SystemExit(f"Expected one separate-initramfs CPIO command, found {count}")
-          path.write_text(text.replace(old, new, 1))
-          check = path.read_text()
-          if new not in check:
-              raise SystemExit("External CPIO separate-ramdisk compatibility patch failed")
-          print("Separate ramdisk now consumes CONFIG_EXTERNAL_CPIO when configured.")
-          PY
 
       - name: Apply temporary WeeChat dependency workaround
         shell: bash
@@ -237,12 +229,14 @@ jobs:
           # Base system
           CONFIG_PACKAGE_apk-mbedtls=y
           CONFIG_PACKAGE_base-files=y
+          CONFIG_PACKAGE_busybox=y
           CONFIG_PACKAGE_ca-bundle=y
           CONFIG_PACKAGE_dnsmasq-full=y
           CONFIG_PACKAGE_dropbear=y
           CONFIG_PACKAGE_firewall4=y
           CONFIG_PACKAGE_fitblk=y
           CONFIG_PACKAGE_fstools=y
+          CONFIG_PACKAGE_iwinfo=y
           CONFIG_PACKAGE_kmod-crypto-hw-safexcel=y
           CONFIG_PACKAGE_kmod-gpio-button-hotplug=y
           CONFIG_PACKAGE_kmod-leds-gpio=y
@@ -258,6 +252,7 @@ jobs:
           CONFIG_PACKAGE_odhcpd-ipv6only=y
           CONFIG_PACKAGE_ppp=y
           CONFIG_PACKAGE_ppp-mod-pppoe=y
+          CONFIG_PACKAGE_procd=y
           CONFIG_PACKAGE_procd-ujail=y
           CONFIG_PACKAGE_uboot-envtools=y
           CONFIG_PACKAGE_uci=y
@@ -385,6 +380,17 @@ jobs:
             FAILED=1
           fi
 
+          echo "===== Verify every Recovery package survived defconfig ====="
+          while IFS= read -r pkg; do
+            [[ -z "$pkg" || "$pkg" =~ ^[[:space:]]*# ]] && continue
+            if grep -Fxq "CONFIG_PACKAGE_${pkg}=y" .config; then
+              echo "[OK] Recovery config: $pkg"
+            else
+              echo "[ERROR] Recovery package is not selected: $pkg"
+              FAILED=1
+            fi
+          done < recovery-packages.txt
+
           if ! grep -Fxq 'CONFIG_PACKAGE_wpad-mbedtls=y' .config; then
             echo "[ERROR] wpad-mbedtls is not selected."
             FAILED=1
@@ -410,22 +416,100 @@ jobs:
         run: |
           make download -j"$(nproc)" V=s
 
-      - name: Build minimal Recovery CPIO with OpenWrt package installer
+      - name: Install host build tools
+        shell: bash
         run: |
-          # package/compile assumes the host tools and target toolchain have
-          # already been installed. Prepare those prerequisites explicitly.
-          make tools/install -j"$(nproc)" V=s
-          make toolchain/install -j"$(nproc)" V=s
-          # Kernel packages (for example gpio-button-hotplug) depend on the
-          # configured kernel tree. Build it first; the final firmware build
-          # will reuse these outputs rather than compiling them again.
-          make target/linux/compile -j"$(nproc)" V=s
-          make package/compile -j"$(nproc)" V=s
-          bash scripts/build-recovery-cpio.sh
+          set -euo pipefail
+          { date -u; make tools/install -j"$(nproc)" V=s; } 2>&1 | tee reports/01-tools-install.log
+
+      - name: Install target toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          { date -u; make toolchain/install -j"$(nproc)" V=s; } 2>&1 | tee reports/02-toolchain-install.log
+
+      - name: Compile RAX3000M Linux kernel
+        shell: bash
+        run: |
+          set -euo pipefail
+          { date -u; make target/linux/compile -j"$(nproc)" V=s; } 2>&1 | tee reports/03-target-linux-compile.log
+
+      - name: Compile selected OpenWrt packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          { date -u; make package/compile -j"$(nproc)" V=s; } 2>&1 | tee reports/04-package-compile.log
+
+      - name: Build minimal Recovery CPIO
+        shell: bash
+        run: |
+          set -euo pipefail
+          { date -u; bash scripts/build-recovery-cpio.sh; } 2>&1 | tee reports/05-recovery-cpio.log
+
+      - name: Verify Recovery rootfs packages, modules and firmware
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT="$RUNNER_TEMP/rax3000m-recovery-root"
+          DB="$ROOT/lib/apk/db/installed"
+          test -s "$DB"
+          cp "$DB" reports/recovery-apk-installed-db.txt
+
+          FAILED=0
+          while IFS= read -r pkg; do
+            [[ -z "$pkg" || "$pkg" =~ ^[[:space:]]*# ]] && continue
+            if awk -v p="$pkg" 'BEGIN { RS=""; FS="\\n" } { for (i=1; i<=NF; i++) if ($i=="P:" p) found=1 } END { exit !found }' "$DB"; then
+              echo "[OK] Recovery APK installed: $pkg"
+            else
+              echo "[ERROR] Recovery APK missing: $pkg"
+              FAILED=1
+            fi
+          done < recovery-packages.txt
+
+          for required in \
+            "$ROOT/init" "$ROOT/sbin/procd" "$ROOT/bin/busybox" \
+            "$ROOT/usr/sbin/dropbear" "$ROOT/sbin/netifd"; do
+            if [ -e "$required" ]; then
+              echo "[OK] Recovery file: ${required#"$ROOT"}"
+            else
+              echo "[ERROR] Recovery file missing: $required"
+              FAILED=1
+            fi
+          done
+
+          MODULES="$ROOT/lib/modules"
+          for module in xhci-hcd.ko xhci-mtk-hcd.ko usb-storage.ko uas.ko \
+                        scsi_mod.ko scsi_common.ko sd_mod.ko mt7915e.ko \
+                        ext4.ko jbd2.ko mbcache.ko exfat.ko fat.ko vfat.ko; do
+            if find "$MODULES" -type f -name "$module" -print -quit | grep -q .; then
+              echo "[OK] Recovery module: $module"
+            else
+              echo "[ERROR] Recovery module missing: $module"
+              FAILED=1
+            fi
+          done
+
+          FIRMWARE="$ROOT/lib/firmware/mediatek"
+          for firmware in mt7981_wa.bin mt7981_wm.bin mt7981_rom_patch.bin mt7981_wo.bin; do
+            if [ -s "$FIRMWARE/$firmware" ]; then
+              echo "[OK] Recovery firmware: $firmware"
+            else
+              echo "[ERROR] Recovery firmware missing: $FIRMWARE/$firmware"
+              FAILED=1
+            fi
+          done
+
+          if [ "$FAILED" -ne 0 ]; then
+            echo "::error::Recovery rootfs verification failed."
+            exit 1
+          fi
+          echo "Recovery rootfs package, USB, filesystem and Wi-Fi checks passed."
 
       - name: Build firmware
+        shell: bash
         run: |
-          make -j"$(nproc)" V=s
+          set -euo pipefail
+          { date -u; make -j"$(nproc)" V=s; } 2>&1 | tee reports/06-full-firmware-build.log
 
       - name: Check build outputs and verify required packages
         shell: bash
@@ -449,10 +533,52 @@ jobs:
           MKIMAGE="staging_dir/host/bin/mkimage"
           test -x "$MKIMAGE"
           "$MKIMAGE" -l "$RECOVERY" | tee reports/recovery-fit-inspection.txt
-          if ! grep -Eiq 'ramdisk|initrd' reports/recovery-fit-inspection.txt; then
-            echo '::error::Recovery FIT does not show a ramdisk/initrd component.'
-            exit 1
-          fi
+          python3 - "$RECOVERY" "$MKIMAGE" <<'PY'
+          import gzip
+          import lzma
+          import re
+          import shutil
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          image = Path(sys.argv[1])
+          dumpimage = sys.argv[2]
+          listing = subprocess.check_output([dumpimage, "-l", str(image)], text=True)
+          blocks = re.split(r"(?=\\s*Image \\d+ \\()", listing)
+          selected = None
+          for block in blocks:
+              if re.search(r"Type:\\s*RAMDisk Image", block, re.I):
+                  index = re.search(r"Image (\\d+) \\(", block)
+                  compression = re.search(r"Compression:\\s*(\\w+)", block, re.I)
+                  if not index or not compression:
+                      raise SystemExit("RAMDisk FIT entry lacks index or compression metadata")
+                  selected = (int(index.group(1)), compression.group(1).lower())
+                  break
+          if selected is None:
+              raise SystemExit("No RAMDisk Image component found in Recovery FIT")
+
+          index, compression = selected
+          payload = Path("reports/recovery-fit-ramdisk.payload")
+          extracted = Path("reports/recovery-fit-ramdisk.cpio")
+          subprocess.run([dumpimage, "-p", str(index), "-o", str(payload), str(image)], check=True)
+          raw = payload.read_bytes()
+          if compression == "lzma":
+              decoded = lzma.decompress(raw, format=lzma.FORMAT_ALONE)
+          elif compression == "gzip":
+              decoded = gzip.decompress(raw)
+          elif compression in ("none", "uncompressed"):
+              decoded = raw
+          else:
+              raise SystemExit(f"Unsupported Recovery ramdisk compression: {compression}")
+          extracted.write_bytes(decoded)
+          expected = Path("recovery-rootfs.cpio").read_bytes()
+          if decoded != expected:
+              raise SystemExit("FIT ramdisk contents do not match recovery-rootfs.cpio")
+          print(f"FIT ramdisk index={index}, compression={compression}")
+          print(f"Verified exact CPIO match: {len(decoded)} bytes")
+          PY
+          sha256sum recovery-rootfs.cpio reports/recovery-fit-ramdisk.cpio | tee reports/recovery-fit-cpio-sha256.txt
           find "$OUT" -maxdepth 1 -type f -name '*sysupgrade.itb' -print -quit | grep -q .
           find "$OUT" -maxdepth 1 -type f -name '*emmc*' -print -quit | grep -q .
 
