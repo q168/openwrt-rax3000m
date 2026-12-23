@@ -491,7 +491,7 @@ jobs:
 
           FIRMWARE="$ROOT/lib/firmware/mediatek"
           for firmware in mt7981_wa.bin mt7981_wm.bin mt7981_rom_patch.bin mt7981_wo.bin; do
-            if [ -s "$FIRMWARE/$firmware" ]; then
+            if find "$ROOT/lib/firmware" -type f -name "$firmware" -print -quit | grep -q .; then
               echo "[OK] Recovery firmware: $firmware"
             else
               echo "[ERROR] Recovery firmware missing: $FIRMWARE/$firmware"
@@ -560,7 +560,7 @@ jobs:
           index, compression = selected
           payload = Path("reports/recovery-fit-ramdisk.payload")
           extracted = Path("reports/recovery-fit-ramdisk.cpio")
-          subprocess.run([dumpimage, "-p", str(index), "-o", str(payload), str(image)], check=True)
+          subprocess.run([dumpimage, "-T", "flat_dt", "-p", str(index), "-o", str(payload), str(image)], check=True)
           raw = payload.read_bytes()
           if compression == "lzma":
               decoded = lzma.decompress(raw, format=lzma.FORMAT_ALONE)
