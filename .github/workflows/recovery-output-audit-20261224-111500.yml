@@ -49,6 +49,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: feature/rax3000m-external-cpio-recovery
+          clean: false
           sparse-checkout: scripts/audit-recovery-artifact.py
           sparse-checkout-cone-mode: false
 
