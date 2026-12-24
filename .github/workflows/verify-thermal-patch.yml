@@ -82,5 +82,9 @@ jobs:
           output.write_text(text)
           print("PASS: only Hot 120C and Critical 125C removed; Active 60/85/115C retained.")
           PY
-          git -C openwrt apply --check ../thermal-filtered.patch
-          echo "PASS: filtered patch applies cleanly to the pinned OpenWrt source."
+          # The OpenWrt repository does not contain the unpacked Linux kernel
+          # tree; kernel patches are applied later during the target build.
+          # Validate unified-diff syntax and hunk accounting here without
+          # pretending the kernel source file already exists.
+          git -C openwrt apply --numstat ../thermal-filtered.patch
+          echo "PASS: filtered patch is syntactically valid; final application is checked by the full kernel build."
