@@ -25,6 +25,14 @@ jobs:
   audit:
     runs-on: ubuntu-24.04
     steps:
+      - name: Checkout artifact auditor from development branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/rax3000m-external-cpio-recovery
+          clean: false
+          sparse-checkout: scripts/audit-recovery-artifact.py
+          sparse-checkout-cone-mode: false
+
       - name: Download firmware and eMMC artifacts from triggering build
         uses: actions/download-artifact@v4
         with:
@@ -44,14 +52,6 @@ jobs:
           pattern: rax3000m-package-reports-*
           merge-multiple: true
           path: artifacts/reports
-
-      - name: Checkout artifact auditor from development branch
-        uses: actions/checkout@v4
-        with:
-          ref: feature/rax3000m-external-cpio-recovery
-          clean: false
-          sparse-checkout: scripts/audit-recovery-artifact.py
-          sparse-checkout-cone-mode: false
 
       - name: Verify exact seven-file delivery and create SHA256 manifest
         shell: bash
