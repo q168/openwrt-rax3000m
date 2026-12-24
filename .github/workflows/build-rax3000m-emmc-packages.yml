@@ -5,6 +5,15 @@ on:
   pull_request:
     branches:
       - rax3000m-25.12.7-fix
+    paths:
+      - ".github/workflows/build-rax3000m-emmc.yml"
+      - ".github/workflows/build-rax3000m-emmc-packages.yml"
+      - "required-packages.txt"
+      - "recovery-packages.txt"
+      - "scripts/build-recovery-cpio.sh"
+      - "target/linux/mediatek/patches-6.12/117-complete-mt7981b-dtsi.patch"
+      - "target/linux/mediatek/image/filogic.mk"
+      - "target/linux/mediatek/dts/**"
   push:
     branches:
       - rax3000m-25.12.7-fix
