@@ -1,0 +1,48 @@
+name: RAX3000M Recovery CPIO preflight
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [rax3000m-25.12.7-fix]
+  push:
+    branches: [feature/rax3000m-external-cpio-recovery]
+    paths:
+      - "scripts/build-recovery-cpio.sh"
+      - "scripts/test-recovery-cpio-nodes.sh"
+      - "target/linux/generic/image/initramfs-base-files.txt"
+      - ".github/workflows/recovery-cpio-preflight.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recovery-cpio-preflight-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cpio-nodes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: openwrt/openwrt
+          ref: 9b2171e9c4934faed2e074f9075c26686b55b505
+          fetch-depth: 1
+      - uses: actions/checkout@v4
+        with:
+          repository: q168/openwrt-rax3000m
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: .project
+          sparse-checkout: |
+            scripts/build-recovery-cpio.sh
+            scripts/test-recovery-cpio-nodes.sh
+          sparse-checkout-cone-mode: false
+      - name: Install CPIO test tool
+        run: sudo apt-get update && sudo apt-get install -y cpio
+      - name: Verify official /dev entries and CPIO round trip
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp .project/scripts/build-recovery-cpio.sh scripts/build-recovery-cpio.sh
+          bash .project/scripts/test-recovery-cpio-nodes.sh
