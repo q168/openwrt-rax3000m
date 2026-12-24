@@ -566,12 +566,15 @@ jobs:
           # install the separate dumpimage extractor into staging_dir/host/bin.
           # Install the runner's extractor explicitly for payload verification.
           sudo apt-get update
-          sudo apt-get install -y u-boot-tools
+          sudo apt-get install -y u-boot-tools device-tree-compiler
           DUMPIMAGE="$(command -v dumpimage)"
+          DTC="$(command -v dtc)"
           test -x "$DUMPIMAGE"
+          test -x "$DTC"
           dumpimage --version || true
+          dtc --version
 
-          python3 - "$RECOVERY" "$DUMPIMAGE" <<'PY'
+          python3 - "$RECOVERY" "$DUMPIMAGE" "$DTC" <<'PY'
           import gzip
           import lzma
           import re
@@ -635,10 +638,16 @@ jobs:
           fdt_bin = Path("reports/recovery-fit-base.dtb")
           fdt_text = Path("reports/recovery-fit-base.dts")
           subprocess.run([dumpimage, "-T", "flat_dt", "-p", str(fdt_match), "-o", str(fdt_bin), str(image)], check=True)
-          dts_output = subprocess.check_output(
-              ["staging_dir/host/bin/dtc", "-I", "dtb", "-O", "dts", str(fdt_bin)],
-              text=True,
-          )
+          dtc = sys.argv[3]
+          try:
+              dts_output = subprocess.check_output(
+                  [dtc, "-I", "dtb", "-O", "dts", str(fdt_bin)],
+                  text=True,
+                  stderr=subprocess.STDOUT,
+              )
+          except subprocess.CalledProcessError as exc:
+              print(exc.output, file=sys.stderr)
+              raise SystemExit(f"DTC decompilation failed with exit code {exc.returncode}")
           fdt_text.write_text(dts_output)
           if not fdt_text.is_file() or fdt_text.stat().st_size == 0:
               raise SystemExit("DTC produced an empty base-DTB source file")
