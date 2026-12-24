@@ -656,7 +656,7 @@ jobs:
           # so compare parsed numeric values rather than decimal source-DTS text.
           temperatures = [
               int(value, 0)
-              for value in re.findall(r"temperature\\s*=\\s*<\\s*(0x[0-9a-fA-F]+|[0-9]+)\\s*>", dts)
+              for value in re.findall(r"temperature\s*=\s*<\s*(0x[0-9a-fA-F]+|[0-9]+)\s*>", dts)
           ]
           expected_temperatures = [60000, 85000, 115000]
           if sorted(temperatures) != expected_temperatures:
@@ -664,7 +664,7 @@ jobs:
                   f"Unexpected CPU thermal trip temperatures in final FIT DTB: {temperatures}; "
                   f"expected {expected_temperatures}"
               )
-          if re.search(r"(?m)^\\s*(hot|crit)\\s*\\{", dts):
+          if re.search(r"(?m)^\s*(hot|crit)\s*\{", dts):
               raise SystemExit("Forbidden Hot/Critical thermal trip node remains in final FIT DTB")
           print("Verified final FIT DTB thermal trips numerically: Active 60/85/115C only; Hot/Critical absent.")
           PY
