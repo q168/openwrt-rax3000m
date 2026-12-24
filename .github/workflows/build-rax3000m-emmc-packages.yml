@@ -635,8 +635,11 @@ jobs:
           fdt_bin = Path("reports/recovery-fit-base.dtb")
           fdt_text = Path("reports/recovery-fit-base.dts")
           subprocess.run([dumpimage, "-T", "flat_dt", "-p", str(fdt_match), "-o", str(fdt_bin), str(image)], check=True)
-          with fdt_text.open("w") as output:
-              subprocess.run(["staging_dir/host/bin/dtc", "-I", "dtb", "-O", "dts", "-o", str(fdt_text), str(fdt_bin)], check=True)
+          dts_output = subprocess.check_output(
+              ["staging_dir/host/bin/dtc", "-I", "dtb", "-O", "dts", str(fdt_bin)],
+              text=True,
+          )
+          fdt_text.write_text(dts_output)
           if not fdt_text.is_file() or fdt_text.stat().st_size == 0:
               raise SystemExit("DTC produced an empty base-DTB source file")
           dts = fdt_text.read_text()
