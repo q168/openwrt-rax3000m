@@ -55,7 +55,7 @@ for node in console null zero tty tty0 tty1 random urandom; do
 done
 (cd "$TMP/root" && find . -print | sort | cpio --reproducible -o -H newc -R 0:0 > "$TMP/rootfs.cpio")
 mkdir "$TMP/unpacked"
-(cd "$TMP/unpacked" && cpio -id --no-absolute-filenames < "$TMP/rootfs.cpio")
+(cd "$TMP/unpacked" && sudo cpio -id --no-absolute-filenames < "$TMP/rootfs.cpio")
 for node in console null zero tty tty0 tty1 random urandom; do
   test -c "$TMP/unpacked/dev/$node"
 done

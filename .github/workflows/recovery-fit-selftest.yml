@@ -126,6 +126,9 @@ jobs:
           def extract(name, output):
               subprocess.run(["dumpimage", "-T", "flat_dt", "-p", str(indices[name]), "-o", output, "fixture/test.itb"], check=True)
               return Path(output).read_bytes()
+          kernel = extract("kernel-1", "reports/kernel.payload")
+          if kernel != Path("fixture/kernel.bin").read_bytes():
+              raise SystemExit("Extracted FIT kernel differs from original kernel payload")
           raw_initrd = extract("initrd-1", "reports/initrd.payload")
           decoded = lzma.decompress(raw_initrd, format=lzma.FORMAT_AUTO)
           expected = Path("fixture/rootfs.cpio").read_bytes()
@@ -135,13 +138,15 @@ jobs:
           extract("fdt-overlay-1", "reports/overlay.dtbo")
           subprocess.run(["dtc", "-I", "dtb", "-O", "dts", "-o", "reports/base.dts", "reports/base.dtb"], check=True)
           subprocess.run(["dtc", "-I", "dtb", "-O", "dts", "-o", "reports/overlay.dts", "reports/overlay.dtbo"], check=True)
+          subprocess.run(["dtc", "-I", "dtb", "-O", "dts", "-o", "reports/fit-container.dts", "fixture/test.itb"], check=True)
           if "test,rax3000m" not in Path("reports/base.dts").read_text():
               raise SystemExit("Base DTB decompilation check failed")
           if "fit-overlay-selftest" not in Path("reports/overlay.dts").read_text():
               raise SystemExit("Overlay DTB decompilation check failed")
-          if not re.search(r"fdt-overlays\s*=\s*\"fdt-overlay-1\"", listing):
-              raise SystemExit("FIT configuration does not reference its overlay")
-          print("PASS: dumpimage extracts kernel/initrd/base DTB/overlay; initrd round-trips byte-for-byte.")
+          fit_tree = Path("reports/fit-container.dts").read_text()
+          if not re.search(r'fdt-overlays\s*=\s*"fdt-overlay-1"', fit_tree):
+              raise SystemExit("FIT configuration does not reference its overlay in the FIT device tree")
+          print("PASS: kernel/initrd/base DTB/overlay extracted; initrd round-trips byte-for-byte; overlay reference verified in FIT tree.")
           PY
       - name: Upload FIT self-test report
         if: always()
