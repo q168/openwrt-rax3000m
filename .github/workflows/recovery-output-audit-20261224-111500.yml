@@ -1,0 +1,98 @@
+name: RAX3000M Completed Build Artifact Audit 20261224-111500
+
+on:
+  workflow_run:
+    workflows:
+      - Build RAX3000M eMMC firmware (custom packages)
+    types:
+      - completed
+    branches:
+      - feature/rax3000m-external-cpio-recovery
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download firmware and eMMC artifacts from triggering build
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.event.workflow_run.id }}
+          pattern: rax3000m-25.12.7-fix-emmc-*
+          merge-multiple: true
+          path: artifacts/firmware
+
+      - name: Download package and Recovery audit reports
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.event.workflow_run.id }}
+          pattern: rax3000m-package-reports-*
+          merge-multiple: true
+          path: artifacts/reports
+
+      - name: Checkout artifact auditor from development branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/rax3000m-external-cpio-recovery
+          sparse-checkout: scripts/audit-recovery-artifact.py
+          sparse-checkout-cone-mode: false
+
+      - name: Verify exact seven-file delivery and create SHA256 manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - artifacts/firmware <<'PY'
+          import sys
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          required = [
+              "openwrt-mediatek-filogic-cmcc_rax3000m-emmc-ddr3-bl31-uboot.fip",
+              "openwrt-mediatek-filogic-cmcc_rax3000m-emmc-ddr3-preloader.bin",
+              "openwrt-mediatek-filogic-cmcc_rax3000m-emmc-ddr4-bl31-uboot.fip",
+              "openwrt-mediatek-filogic-cmcc_rax3000m-emmc-ddr4-preloader.bin",
+              "openwrt-mediatek-filogic-cmcc_rax3000m-emmc-gpt.bin",
+              "openwrt-mediatek-filogic-cmcc_rax3000m-initramfs-recovery.itb",
+              "openwrt-mediatek-filogic-cmcc_rax3000m-squashfs-sysupgrade.itb",
+          ]
+          missing = []
+          for name in required:
+              p = root / name
+              if not p.is_file() or p.stat().st_size == 0:
+                  print(f"[MISSING/EMPTY] {name}")
+                  missing.append(name)
+              else:
+                  print(f"[OK] {name}: {p.stat().st_size} bytes")
+          extras = sorted(p.name for p in root.iterdir() if p.is_file())
+          print("Artifact files:", *extras, sep="\\n  ")
+          if missing:
+              raise SystemExit(f"Seven-file delivery audit failed: {len(missing)} missing/empty")
+          PY
+          (cd artifacts/firmware && sha256sum \
+            openwrt-mediatek-filogic-cmcc_rax3000m-emmc-ddr3-bl31-uboot.fip \
+            openwrt-mediatek-filogic-cmcc_rax3000m-emmc-ddr3-preloader.bin \
+            openwrt-mediatek-filogic-cmcc_rax3000m-emmc-ddr4-bl31-uboot.fip \
+            openwrt-mediatek-filogic-cmcc_rax3000m-emmc-ddr4-preloader.bin \
+            openwrt-mediatek-filogic-cmcc_rax3000m-emmc-gpt.bin \
+            openwrt-mediatek-filogic-cmcc_rax3000m-initramfs-recovery.itb \
+            openwrt-mediatek-filogic-cmcc_rax3000m-squashfs-sysupgrade.itb) | tee SHA256SUMS.txt
+
+      - name: Run deep Recovery FIT, CPIO, thermal and boot-artifact audit
+        run: |
+          python3 scripts/audit-recovery-artifact.py artifacts/firmware artifacts/reports | tee recovery-audit.json
+
+      - name: Upload independent audit results
+        uses: actions/upload-artifact@v4
+        with:
+          name: rax3000m-independent-audit-${{ github.event.workflow_run.run_number }}
+          path: |
+            SHA256SUMS.txt
+            recovery-audit.json
+          if-no-files-found: error
+          retention-days: 30
