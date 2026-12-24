@@ -77,102 +77,40 @@ jobs:
           print("Runner-only workaround applied: luci-app-weechat now depends on weechat-full.")
           PY
 
-      - name: Remove only Hot and Critical thermal trips in runner
+      - name: Add a separate thermal-trip patch (leave official source patch untouched)
         shell: bash
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
+          set -euo pipefail
+          PATCH="target/linux/mediatek/patches-6.12/118-rax3000m-remove-hot-critical-trips.patch"
+          test ! -e "$PATCH"
 
-          patch = Path(
-              "target/linux/mediatek/patches-6.12/117-complete-mt7981b-dtsi.patch"
-          )
-          text = patch.read_text()
+          cat > "$PATCH" <<'PATCH'
+          --- a/arch/arm64/boot/dts/mediatek/mt7981b.dtsi
+          +++ b/arch/arm64/boot/dts/mediatek/mt7981b.dtsi
+          @@ -725,12 +725,0 @@
+          -				cpu_trip_crit: crit {
+          -					temperature = <125000>;
+          -					hysteresis = <2000>;
+          -					type = "critical";
+          -				};
+          -
+          -				cpu_trip_hot: hot {
+          -					temperature = <120000>;
+          -					hysteresis = <2000>;
+          -					type = "hot";
+          -				};
+          -
+          PATCH
 
-          blocks = {
-              "Critical 125C": (
-                  "+\t\t\t\tcpu_trip_crit: crit {\n"
-                  "+\t\t\t\t\ttemperature = <125000>;\n"
-                  "+\t\t\t\t\thysteresis = <2000>;\n"
-                  "+\t\t\t\t\ttype = \"critical\";\n"
-                  "+\t\t\t\t};\n"
-                  "+\n"
-              ),
-              "Hot 120C": (
-                  "+\t\t\t\tcpu_trip_hot: hot {\n"
-                  "+\t\t\t\t\ttemperature = <120000>;\n"
-                  "+\t\t\t\t\thysteresis = <2000>;\n"
-                  "+\t\t\t\t\ttype = \"hot\";\n"
-                  "+\t\t\t\t};\n"
-                  "+\n"
-              ),
-          }
+          echo "===== Generated supplemental patch ====="
+          cat "$PATCH"
+          grep -q 'cpu_trip_crit: crit' "$PATCH"
+          grep -q 'cpu_trip_hot: hot' "$PATCH"
+          grep -q 'temperature = <125000>' "$PATCH"
+          grep -q 'temperature = <120000>' "$PATCH"
 
-          # Require each exact block once before changing anything.
-          for name, block in blocks.items():
-              count = text.count(block)
-              if count != 1:
-                  raise SystemExit(
-                      f"{name}: expected exactly one matching block, found {count}"
-                  )
-
-          # Remove each exact block and decrement the added-line count
-          # in the unified-diff hunk that contains it.
-          for name, block in blocks.items():
-              pos = text.find(block)
-              if pos < 0:
-                  raise SystemExit(f"Could not find {name} in patch text")
-
-              hunk_start = text.rfind("@@ ", 0, pos)
-              if hunk_start < 0:
-                  raise SystemExit(f"Could not find hunk header for {name}")
-
-              header_end = text.find("\n", hunk_start)
-              if header_end < 0 or header_end > pos:
-                  raise SystemExit(f"Malformed hunk header for {name}")
-
-              header = text[hunk_start:header_end]
-              match = re.match(
-                  r"^(@@ -\d+(?:,\d+)? \+\d+,)(\d+)( @@.*)$",
-                  header
-              )
-              if not match:
-                  raise SystemExit(f"Unsupported hunk header: {header}")
-
-              removed_line_count = len(block.splitlines())
-              new_count = int(match.group(2)) - removed_line_count
-              if new_count < 0:
-                  raise SystemExit("Invalid hunk line count after edit")
-
-              updated_header = (
-                  match.group(1) + str(new_count) + match.group(3)
-              )
-              text = (
-                  text[:hunk_start]
-                  + updated_header
-                  + text[header_end:pos]
-                  + text[pos + len(block):]
-              )
-
-          result = text
-          for forbidden in ("cpu_trip_crit: crit", "cpu_trip_hot: hot"):
-              if forbidden in result:
-                  raise SystemExit(f"Target trip remains in patch: {forbidden}")
-
-          for required in (
-              "cpu_trip_active_high: active-high",
-              "cpu_trip_active_med: active-med",
-              "cpu_trip_active_low: active-low",
-              "temperature = <115000>;",
-              "temperature = <85000>;",
-              "temperature = <60000>;",
-          ):
-              if required not in result:
-                  raise SystemExit(f"Required Active trip missing: {required}")
-
-          patch.write_text(result)
-          print("Removed only Hot 120C and Critical 125C; Active 60/85/115C retained.")
-          PY
+          # The official 117 patch remains byte-for-byte unchanged.
+          git diff --exit-code -- target/linux/mediatek/patches-6.12/117-complete-mt7981b-dtsi.patch
 
       - name: Configure RAX3000M target
         shell: bash
