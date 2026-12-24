@@ -2,13 +2,28 @@ name: Build RAX3000M eMMC firmware (custom packages)
 
 on:
   workflow_dispatch:
-  push:
+  pull_request:
     branches:
       - rax3000m-25.12.7-fix
     paths:
       - ".github/workflows/build-rax3000m-emmc.yml"
       - ".github/workflows/build-rax3000m-emmc-packages.yml"
       - "required-packages.txt"
+      - "recovery-packages.txt"
+      - "scripts/build-recovery-cpio.sh"
+      - "target/linux/mediatek/patches-6.12/117-complete-mt7981b-dtsi.patch"
+      - "target/linux/mediatek/image/filogic.mk"
+      - "target/linux/mediatek/dts/**"
+  push:
+    branches:
+      - rax3000m-25.12.7-fix
+      - feature/rax3000m-external-cpio-recovery
+    paths:
+      - ".github/workflows/build-rax3000m-emmc.yml"
+      - ".github/workflows/build-rax3000m-emmc-packages.yml"
+      - "required-packages.txt"
+      - "recovery-packages.txt"
+      - "scripts/build-recovery-cpio.sh"
       - "target/linux/mediatek/patches-6.12/117-complete-mt7981b-dtsi.patch"
       - "target/linux/mediatek/image/filogic.mk"
       - "target/linux/mediatek/dts/**"
@@ -17,7 +32,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: rax3000m-emmc-packages-${{ github.ref }}
+  group: rax3000m-emmc-packages-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -34,19 +49,40 @@ jobs:
           ref: 9b2171e9c4934faed2e074f9075c26686b55b505
           fetch-depth: 1
 
+      - name: Initialize diagnostic reports
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          {
+            date -u
+            uname -a
+            df -h /
+            free -h || true
+          } 2>&1 | tee reports/00-runner-environment.log
+
       - name: Restore project package verification list
         uses: actions/checkout@v4
         with:
           repository: q168/openwrt-rax3000m
-          ref: 42ddb29e042a0d042fdab319177ef59ff0f3b4bc
+          ref: feature/rax3000m-external-cpio-recovery
           path: .build-metadata
-          sparse-checkout: required-packages.txt
+          sparse-checkout: |
+            required-packages.txt
+            recovery-packages.txt
+            scripts/build-recovery-cpio.sh
           sparse-checkout-cone-mode: false
 
       - name: Install package verification list
         run: |
           test -s .build-metadata/required-packages.txt
+          test -s .build-metadata/recovery-packages.txt
+          test -s .build-metadata/scripts/build-recovery-cpio.sh
           cp .build-metadata/required-packages.txt required-packages.txt
+          cp .build-metadata/recovery-packages.txt recovery-packages.txt
+          mkdir -p scripts
+          cp .build-metadata/scripts/build-recovery-cpio.sh scripts/build-recovery-cpio.sh
+          chmod +x scripts/build-recovery-cpio.sh
 
       - name: Free disk space
         run: |
@@ -206,16 +242,19 @@ jobs:
 
           # Build the device-specific initramfs recovery image.
           CONFIG_TARGET_ROOTFS_INITRAMFS=y
+          CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y
 
           # Base system
           CONFIG_PACKAGE_apk-mbedtls=y
           CONFIG_PACKAGE_base-files=y
+          CONFIG_PACKAGE_busybox=y
           CONFIG_PACKAGE_ca-bundle=y
           CONFIG_PACKAGE_dnsmasq-full=y
           CONFIG_PACKAGE_dropbear=y
           CONFIG_PACKAGE_firewall4=y
           CONFIG_PACKAGE_fitblk=y
           CONFIG_PACKAGE_fstools=y
+          CONFIG_PACKAGE_iwinfo=y
           CONFIG_PACKAGE_kmod-crypto-hw-safexcel=y
           CONFIG_PACKAGE_kmod-gpio-button-hotplug=y
           CONFIG_PACKAGE_kmod-leds-gpio=y
@@ -231,6 +270,7 @@ jobs:
           CONFIG_PACKAGE_odhcpd-ipv6only=y
           CONFIG_PACKAGE_ppp=y
           CONFIG_PACKAGE_ppp-mod-pppoe=y
+          CONFIG_PACKAGE_procd=y
           CONFIG_PACKAGE_procd-ujail=y
           CONFIG_PACKAGE_uboot-envtools=y
           CONFIG_PACKAGE_uci=y
@@ -312,8 +352,22 @@ jobs:
           rm -rf tmp/
           make defconfig
 
+          # This is a string consumed by kernel-defaults.mk rather than a
+          # normal package-selection symbol. Set it after defconfig so Kconfig
+          # cannot discard the runner-generated path.
+          printf 'CONFIG_EXTERNAL_CPIO="%s"\n' "$GITHUB_WORKSPACE/recovery-rootfs.cpio" >> .config
+
           if ! grep -Fxq 'CONFIG_TARGET_ROOTFS_INITRAMFS=y' .config; then
             echo '::error::Recovery image configuration was removed by make defconfig.'
+            exit 1
+          fi
+          if ! grep -Fxq 'CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y' .config; then
+            echo '::error::Separate initramfs is not enabled for the MediaTek target.'
+            exit 1
+          fi
+          if ! grep -Fxq "CONFIG_EXTERNAL_CPIO=\"$GITHUB_WORKSPACE/recovery-rootfs.cpio\"" .config; then
+            echo '::error::External recovery CPIO path is missing after explicit assignment.'
+            grep '^CONFIG_EXTERNAL_CPIO=' .config || true
             exit 1
           fi
 
@@ -344,6 +398,17 @@ jobs:
             FAILED=1
           fi
 
+          echo "===== Verify every Recovery package survived defconfig ====="
+          while IFS= read -r pkg; do
+            [[ -z "$pkg" || "$pkg" =~ ^[[:space:]]*# ]] && continue
+            if grep -Fxq "CONFIG_PACKAGE_${pkg}=y" .config; then
+              echo "[OK] Recovery config: $pkg"
+            else
+              echo "[ERROR] Recovery package is not selected: $pkg"
+              FAILED=1
+            fi
+          done < recovery-packages.txt
+
           if ! grep -Fxq 'CONFIG_PACKAGE_wpad-mbedtls=y' .config; then
             echo "[ERROR] wpad-mbedtls is not selected."
             FAILED=1
@@ -369,9 +434,110 @@ jobs:
         run: |
           make download -j"$(nproc)" V=s
 
-      - name: Build firmware
+      - name: Install host build tools
+        shell: bash
         run: |
-          make -j"$(nproc)" V=s
+          set -euo pipefail
+          { date -u; make tools/install -j"$(nproc)" V=s; } 2>&1 | tee reports/01-tools-install.log
+
+      - name: Install target toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          { date -u; make toolchain/install -j"$(nproc)" V=s; } 2>&1 | tee reports/02-toolchain-install.log
+
+      - name: Compile RAX3000M Linux kernel
+        shell: bash
+        run: |
+          set -euo pipefail
+          { date -u; make target/linux/compile -j"$(nproc)" V=s; } 2>&1 | tee reports/03-target-linux-compile.log
+
+      - name: Compile selected OpenWrt packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          { date -u; make package/compile -j"$(nproc)" V=s; } 2>&1 | tee reports/04-package-compile.log
+
+      - name: Build minimal Recovery CPIO
+        shell: bash
+        run: |
+          set -euo pipefail
+          { date -u; bash scripts/build-recovery-cpio.sh; } 2>&1 | tee reports/05-recovery-cpio.log
+
+      - name: Verify Recovery rootfs packages, modules and firmware
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT="$RUNNER_TEMP/rax3000m-recovery-root"
+          DB="$ROOT/lib/apk/db/installed"
+          test -s "$DB"
+          cp "$DB" reports/recovery-apk-installed-db.txt
+
+          FAILED=0
+          while IFS= read -r pkg; do
+            [[ -z "$pkg" || "$pkg" =~ ^[[:space:]]*# ]] && continue
+            if grep -Fxq "P:$pkg" "$DB"; then
+              echo "[OK] Recovery APK installed: $pkg"
+            else
+              echo "[ERROR] Recovery APK missing: $pkg"
+              FAILED=1
+            fi
+          done < recovery-packages.txt
+
+          for required in \
+            "$ROOT/init" "$ROOT/sbin/procd" "$ROOT/bin/busybox" \
+            "$ROOT/usr/sbin/dropbear" "$ROOT/sbin/netifd"; do
+            if [ -e "$required" ]; then
+              echo "[OK] Recovery file: ${required#"$ROOT"}"
+            else
+              echo "[ERROR] Recovery file missing: $required"
+              FAILED=1
+            fi
+          done
+
+          MODULES="$ROOT/lib/modules"
+          module_available() {
+            local module="$1"
+            if find "$MODULES" -type f -name "$module" -print -quit | grep -q .; then
+              return 0
+            fi
+            # Some kernel configurations may link a driver into the kernel
+            # rather than ship it as a loadable .ko file.
+            local builtin="${module%.ko}"
+            find "$MODULES" -name modules.builtin -type f -exec grep -Fq "$builtin" {} \; -print -quit | grep -q .
+          }
+          for module in xhci-hcd.ko xhci-mtk-hcd.ko usb-storage.ko uas.ko \
+                        scsi_mod.ko scsi_common.ko sd_mod.ko mt7915e.ko \
+                        ext4.ko jbd2.ko mbcache.ko exfat.ko fat.ko vfat.ko; do
+            if module_available "$module"; then
+              echo "[OK] Recovery kernel driver: $module"
+            else
+              echo "[ERROR] Recovery kernel driver missing: $module"
+              FAILED=1
+            fi
+          done
+
+          FIRMWARE="$ROOT/lib/firmware/mediatek"
+          for firmware in mt7981_wa.bin mt7981_wm.bin mt7981_rom_patch.bin mt7981_wo.bin; do
+            if find "$ROOT/lib/firmware" -type f -name "$firmware" -print -quit | grep -q .; then
+              echo "[OK] Recovery firmware: $firmware"
+            else
+              echo "[ERROR] Recovery firmware missing: $FIRMWARE/$firmware"
+              FAILED=1
+            fi
+          done
+
+          if [ "$FAILED" -ne 0 ]; then
+            echo "::error::Recovery rootfs verification failed."
+            exit 1
+          fi
+          echo "Recovery rootfs package, USB, filesystem and Wi-Fi checks passed."
+
+      - name: Build firmware
+        shell: bash
+        run: |
+          set -euo pipefail
+          { date -u; make -j"$(nproc)" V=s; } 2>&1 | tee reports/06-full-firmware-build.log
 
       - name: Check build outputs and verify required packages
         shell: bash
@@ -391,6 +557,118 @@ jobs:
             exit 1
           fi
           echo "[OK] Recovery image generated: $RECOVERY"
+          test -s recovery-rootfs.cpio
+          MKIMAGE="staging_dir/host/bin/mkimage"
+          test -x "$MKIMAGE"
+          "$MKIMAGE" -l "$RECOVERY" | tee reports/recovery-fit-inspection.txt
+
+          # OpenWrt installs mkimage for FIT creation/listing, but does not
+          # install the separate dumpimage extractor into staging_dir/host/bin.
+          # Install the runner's extractor explicitly for payload verification.
+          sudo apt-get update
+          sudo apt-get install -y u-boot-tools device-tree-compiler
+          DUMPIMAGE="$(command -v dumpimage)"
+          DTC="$(command -v dtc)"
+          test -x "$DUMPIMAGE"
+          test -x "$DTC"
+          dumpimage --version || true
+          dtc --version
+
+          python3 - "$RECOVERY" "$DUMPIMAGE" "$DTC" <<'PY'
+          import gzip
+          import lzma
+          import re
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          image = Path(sys.argv[1])
+          dumpimage = sys.argv[2]
+          listing = subprocess.check_output([dumpimage, "-l", str(image)], text=True)
+          blocks = re.split(r"(?=\s*Image \d+ \()", listing)
+          selected = None
+          for block in blocks:
+              if re.search(r"Type:\s*RAMDisk Image", block, re.I):
+                  index = re.search(r"Image (\d+) \(", block)
+                  compression = re.search(r"Compression:\s*(\w+)", block, re.I)
+                  if not index or not compression:
+                      raise SystemExit("RAMDisk FIT entry lacks index or compression metadata")
+                  selected = (int(index.group(1)), compression.group(1).lower())
+                  break
+          if selected is None:
+              raise SystemExit("No RAMDisk Image component found in Recovery FIT")
+
+          index, compression = selected
+          payload = Path("reports/recovery-fit-ramdisk.payload")
+          extracted = Path("reports/recovery-fit-ramdisk.cpio")
+          subprocess.run([dumpimage, "-T", "flat_dt", "-p", str(index), "-o", str(payload), str(image)], check=True)
+          raw = payload.read_bytes()
+          print(f"Extracted FIT ramdisk payload: {len(raw)} bytes; FIT compression={compression}; prefix={raw[:8].hex()}")
+          if compression == "lzma":
+              decoded = lzma.decompress(raw, format=lzma.FORMAT_ALONE)
+          elif compression == "gzip":
+              decoded = gzip.decompress(raw)
+          elif compression in ("none", "uncompressed"):
+              # OpenWrt pre-compresses initrd.cpio before embedding it in FIT.
+              # Depending on the host lzma utility, the stream may be XZ or
+              # legacy LZMA-alone despite the initrd.cpio.xz filename.
+              if raw.startswith((b"070701", b"070702")):
+                  decoded = raw
+              else:
+                  decoded = lzma.decompress(raw, format=lzma.FORMAT_AUTO)
+          else:
+              raise SystemExit(f"Unsupported Recovery ramdisk compression: {compression}")
+          extracted.write_bytes(decoded)
+          print(f"Decoded ramdisk payload: {len(decoded)} bytes; CPIO magic={decoded[:6]!r}")
+          expected = Path("recovery-rootfs.cpio").read_bytes()
+          if decoded != expected:
+              raise SystemExit("FIT ramdisk contents do not match recovery-rootfs.cpio")
+          print(f"FIT ramdisk index={index}, compression={compression}")
+          print(f"Verified exact CPIO match after OpenWrt XZ decoding: {len(decoded)} bytes")
+
+          # Inspect the actual base DTB embedded in the Recovery FIT.
+          fdt_match = None
+          for block in blocks:
+              idx = re.search(r"Image (\d+) \(", block)
+              if idx and re.search(r"Type:\s*Flat Device Tree", block, re.I):
+                  fdt_match = int(idx.group(1))
+                  break
+          if fdt_match is None:
+              raise SystemExit("No base DTB found in Recovery FIT")
+          fdt_bin = Path("reports/recovery-fit-base.dtb")
+          fdt_text = Path("reports/recovery-fit-base.dts")
+          subprocess.run([dumpimage, "-T", "flat_dt", "-p", str(fdt_match), "-o", str(fdt_bin), str(image)], check=True)
+          dtc = sys.argv[3]
+          try:
+              dts_output = subprocess.check_output(
+                  [dtc, "-I", "dtb", "-O", "dts", str(fdt_bin)],
+                  text=True,
+                  stderr=subprocess.STDOUT,
+              )
+          except subprocess.CalledProcessError as exc:
+              print(exc.output, file=sys.stderr)
+              raise SystemExit(f"DTC decompilation failed with exit code {exc.returncode}")
+          fdt_text.write_text(dts_output)
+          if not fdt_text.is_file() or fdt_text.stat().st_size == 0:
+              raise SystemExit("DTC produced an empty base-DTB source file")
+          dts = fdt_text.read_text()
+          # dtc prints DTB cell values in hexadecimal (for example 115000 = 0x1c138),
+          # so compare parsed numeric values rather than decimal source-DTS text.
+          temperatures = [
+              int(value, 0)
+              for value in re.findall(r"temperature\s*=\s*<\s*(0x[0-9a-fA-F]+|[0-9]+)\s*>", dts)
+          ]
+          expected_temperatures = [60000, 85000, 115000]
+          if sorted(temperatures) != expected_temperatures:
+              raise SystemExit(
+                  f"Unexpected CPU thermal trip temperatures in final FIT DTB: {temperatures}; "
+                  f"expected {expected_temperatures}"
+              )
+          if re.search(r"(?m)^\s*(hot|crit)\s*\{", dts):
+              raise SystemExit("Forbidden Hot/Critical thermal trip node remains in final FIT DTB")
+          print("Verified final FIT DTB thermal trips numerically: Active 60/85/115C only; Hot/Critical absent.")
+          PY
+          sha256sum recovery-rootfs.cpio reports/recovery-fit-ramdisk.cpio | tee reports/recovery-fit-cpio-sha256.txt
           find "$OUT" -maxdepth 1 -type f -name '*sysupgrade.itb' -print -quit | grep -q .
           find "$OUT" -maxdepth 1 -type f -name '*emmc*' -print -quit | grep -q .
 
@@ -449,6 +727,7 @@ jobs:
           echo "SUCCESS: every required package was built and included in the firmware."
 
       - name: Upload firmware and eMMC boot artifacts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: rax3000m-25.12.7-fix-emmc-${{ github.run_number }}
@@ -456,7 +735,7 @@ jobs:
             bin/targets/mediatek/filogic/*sysupgrade.itb
             bin/targets/mediatek/filogic/*initramfs-recovery.itb
             bin/targets/mediatek/filogic/*emmc*
-          if-no-files-found: error
+          if-no-files-found: warn
           compression-level: 0
           retention-days: 14
 

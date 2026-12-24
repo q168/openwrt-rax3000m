@@ -1,0 +1,105 @@
+name: RAX3000M Recovery Output Audit 20261224-101500
+
+on:
+  push:
+    branches:
+      - feature/rax3000m-external-cpio-recovery
+    paths:
+      - .github/workflows/recovery-output-audit-20261224-101500.yml
+  workflow_run:
+    workflows:
+      - Build RAX3000M eMMC firmware (custom packages)
+    types:
+      - completed
+    branches:
+      - feature/rax3000m-external-cpio-recovery
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  audit-output-contract:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate seven-file delivery contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          required = [
+              "openwrt-mediatek-filogic-cmcc_rax3000m-emmc-ddr3-bl31-uboot.fip",
+              "openwrt-mediatek-filogic-cmcc_rax3000m-emmc-ddr3-preloader.bin",
+              "openwrt-mediatek-filogic-cmcc_rax3000m-emmc-ddr4-bl31-uboot.fip",
+              "openwrt-mediatek-filogic-cmcc_rax3000m-emmc-ddr4-preloader.bin",
+              "openwrt-mediatek-filogic-cmcc_rax3000m-emmc-gpt.bin",
+              "openwrt-mediatek-filogic-cmcc_rax3000m-initramfs-recovery.itb",
+              "openwrt-mediatek-filogic-cmcc_rax3000m-squashfs-sysupgrade.itb",
+          ]
+          for name in required:
+              print(f"[REQUIRED] {name}")
+          print(f"Seven-file delivery contract contains {len(required)} required outputs.")
+          PY
+
+  audit-completed-build:
+    if: github.event_name == 'workflow_run'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifacts from completed firmware build
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.event.workflow_run.id }}
+          pattern: rax3000m-25.12.7-fix-emmc-*
+          merge-multiple: true
+          path: artifacts
+
+      - name: Verify all seven required firmware outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT=artifacts
+          test -d "$ROOT"
+          find "$ROOT" -type f -printf '%P %s bytes\\n' | sort
+          python3 - "$ROOT" <<'PY'
+          import sys
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          required = [
+              "openwrt-mediatek-filogic-cmcc_rax3000m-emmc-ddr3-bl31-uboot.fip",
+              "openwrt-mediatek-filogic-cmcc_rax3000m-emmc-ddr3-preloader.bin",
+              "openwrt-mediatek-filogic-cmcc_rax3000m-emmc-ddr4-bl31-uboot.fip",
+              "openwrt-mediatek-filogic-cmcc_rax3000m-emmc-ddr4-preloader.bin",
+              "openwrt-mediatek-filogic-cmcc_rax3000m-emmc-gpt.bin",
+              "openwrt-mediatek-filogic-cmcc_rax3000m-initramfs-recovery.itb",
+              "openwrt-mediatek-filogic-cmcc_rax3000m-squashfs-sysupgrade.itb",
+          ]
+          missing = []
+          for name in required:
+              matches = [p for p in root.rglob(name) if p.is_file() and p.stat().st_size > 0]
+              if matches:
+                  for p in matches:
+                      print(f"[OK] {name}: {p.stat().st_size} bytes")
+              else:
+                  print(f"[MISSING] {name}")
+                  missing.append(name)
+          if missing:
+              raise SystemExit(f"Missing {len(missing)} required outputs.")
+          print("PASS: all seven required RAX3000M outputs exist and are non-empty.")
+          PY
+
+      - name: Generate SHA256 manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          find artifacts -type f \\( -name '*.fip' -o -name '*preloader.bin' -o -name '*gpt.bin' -o -name '*recovery.itb' -o -name '*sysupgrade.itb' \\) -print0 | sort -z | xargs -0 sha256sum | tee SHA256SUMS.txt
+
+      - name: Upload audit report
+        uses: actions/upload-artifact@v4
+        with:
+          name: rax3000m-seven-output-audit-${{ github.event.workflow_run.run_number }}
+          path: SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,43 @@
+name: Recovery ramdisk decoder self-test
+
+on:
+  push:
+    branches:
+      - feature/rax3000m-external-cpio-recovery
+    paths:
+      - ".github/workflows/verify-recovery-decoder.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  decoder-matrix:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test raw CPIO, XZ and LZMA-alone decoding
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import lzma
+          import hashlib
+
+          # A deterministic newc CPIO signature plus payload is sufficient to
+          # test the exact byte-preservation/stream-decoding contract.
+          expected = b"070701" + bytes(range(256)) * 128
+          cases = {
+              "raw-newc": expected,
+              "xz": lzma.compress(expected, format=lzma.FORMAT_XZ),
+              "lzma-alone": lzma.compress(expected, format=lzma.FORMAT_ALONE),
+          }
+          for name, raw in cases.items():
+              if raw.startswith((b"070701", b"070702")):
+                  decoded = raw
+              else:
+                  decoded = lzma.decompress(raw, format=lzma.FORMAT_AUTO)
+              assert decoded == expected, f"{name}: decoded bytes differ"
+              print(f"PASS {name}: {len(raw)} -> {len(decoded)} bytes; sha256={hashlib.sha256(decoded).hexdigest()}")
+          print("PASS: raw CPIO, XZ and LZMA-alone all preserve the exact CPIO bytes.")
+          PY

@@ -1,0 +1,158 @@
+name: RAX3000M Recovery FIT tooling self-test
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [rax3000m-25.12.7-fix]
+  push:
+    branches: [feature/rax3000m-external-cpio-recovery]
+    paths:
+      - ".github/workflows/recovery-fit-selftest.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recovery-fit-selftest-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  fit-roundtrip:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Install FIT inspection tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y u-boot-tools device-tree-compiler cpio xz-utils
+      - name: Build synthetic FIT with kernel, initrd, base DTB and overlay
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p fixture reports
+          printf 'synthetic-arm64-kernel' > fixture/kernel.bin
+          mkdir -p fixture/root/etc
+          printf 'fit-self-test\n' > fixture/root/etc/marker
+          (cd fixture/root && find . -print | sort | cpio --reproducible -o -H newc) > fixture/rootfs.cpio
+          xz --format=lzma -c fixture/rootfs.cpio > fixture/initrd.cpio.lzma
+          cat > fixture/base.dts <<'EOF'
+          /dts-v1/;
+          / {
+            compatible = "test,rax3000m";
+            model = "RAX3000M FIT self-test";
+          };
+          EOF
+          cat > fixture/overlay.dts <<'EOF'
+          /dts-v1/;
+          /plugin/;
+          / {
+            fragment@0 {
+              target-path = "/";
+              __overlay__ { fit-overlay-selftest = "present"; };
+            };
+          };
+          EOF
+          dtc -I dts -O dtb -o fixture/base.dtb fixture/base.dts
+          dtc -@ -I dts -O dtb -o fixture/overlay.dtbo fixture/overlay.dts
+          cat > fixture/test.its <<'EOF'
+          /dts-v1/;
+          / {
+            description = "RAX3000M Recovery FIT tooling self-test";
+            #address-cells = <1>;
+            images {
+              kernel-1 {
+                description = "test kernel";
+                data = /incbin/("kernel.bin");
+                type = "kernel";
+                arch = "arm64";
+                os = "linux";
+                compression = "none";
+                load = <0x44000000>;
+                entry = <0x44000000>;
+              };
+              initrd-1 {
+                description = "test compressed initrd";
+                data = /incbin/("initrd.cpio.lzma");
+                type = "ramdisk";
+                arch = "arm64";
+                os = "linux";
+                compression = "none";
+              };
+              fdt-1 {
+                description = "test base DTB";
+                data = /incbin/("base.dtb");
+                type = "flat_dt";
+                arch = "arm64";
+                compression = "none";
+              };
+              fdt-overlay-1 {
+                description = "test overlay";
+                data = /incbin/("overlay.dtbo");
+                type = "flat_dt";
+                arch = "arm64";
+                compression = "none";
+              };
+            };
+            configurations {
+              default = "conf-1";
+              conf-1 {
+                kernel = "kernel-1";
+                ramdisk = "initrd-1";
+                fdt = "fdt-1";
+                fdt-overlays = "fdt-overlay-1";
+              };
+            };
+          };
+          EOF
+          (cd fixture && mkimage -f test.its test.itb)
+          dumpimage -l fixture/test.itb | tee reports/fit-listing.txt
+      - name: Extract, decompress and compare FIT payloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import lzma, re, subprocess
+          from pathlib import Path
+          listing = subprocess.check_output(["dumpimage", "-l", "fixture/test.itb"], text=True)
+          entries = re.split(r"(?=\s*Image \d+ \()", listing)
+          indices = {}
+          for block in entries:
+              match = re.search(r"Image (\d+) \(([^)]+)\)", block)
+              if match:
+                  indices[match.group(2)] = int(match.group(1))
+          required = {"kernel-1", "initrd-1", "fdt-1", "fdt-overlay-1"}
+          if not required.issubset(indices):
+              raise SystemExit(f"FIT components missing: {required - set(indices)}")
+          def extract(name, output):
+              subprocess.run(["dumpimage", "-T", "flat_dt", "-p", str(indices[name]), "-o", output, "fixture/test.itb"], check=True)
+              return Path(output).read_bytes()
+          kernel = extract("kernel-1", "reports/kernel.payload")
+          if kernel != Path("fixture/kernel.bin").read_bytes():
+              raise SystemExit("Extracted FIT kernel differs from original kernel payload")
+          raw_initrd = extract("initrd-1", "reports/initrd.payload")
+          decoded = lzma.decompress(raw_initrd, format=lzma.FORMAT_AUTO)
+          expected = Path("fixture/rootfs.cpio").read_bytes()
+          if decoded != expected:
+              raise SystemExit("Extracted FIT initrd differs from original CPIO")
+          extract("fdt-1", "reports/base.dtb")
+          extract("fdt-overlay-1", "reports/overlay.dtbo")
+          subprocess.run(["dtc", "-I", "dtb", "-O", "dts", "-o", "reports/base.dts", "reports/base.dtb"], check=True)
+          subprocess.run(["dtc", "-I", "dtb", "-O", "dts", "-o", "reports/overlay.dts", "reports/overlay.dtbo"], check=True)
+          subprocess.run(["dtc", "-I", "dtb", "-O", "dts", "-o", "reports/fit-container.dts", "fixture/test.itb"], check=True)
+          if "test,rax3000m" not in Path("reports/base.dts").read_text():
+              raise SystemExit("Base DTB decompilation check failed")
+          if "fit-overlay-selftest" not in Path("reports/overlay.dts").read_text():
+              raise SystemExit("Overlay DTB decompilation check failed")
+          fit_tree = Path("reports/fit-container.dts").read_text()
+          if not re.search(r'fdt-overlays\s*=\s*"fdt-overlay-1"', fit_tree):
+              raise SystemExit("FIT configuration does not reference its overlay in the FIT device tree")
+          print("PASS: kernel/initrd/base DTB/overlay extracted; initrd round-trips byte-for-byte; overlay reference verified in FIT tree.")
+          PY
+      - name: Upload FIT self-test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: recovery-fit-selftest-${{ github.run_number }}
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 7
