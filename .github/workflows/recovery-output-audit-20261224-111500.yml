@@ -6,7 +6,7 @@ on:
       source_run_id:
         description: "Completed firmware build run ID to audit"
         required: true
-        default: "51568415678"
+        default: "51590958685"
         type: string
   push:
     paths:
@@ -38,7 +38,7 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           repository: ${{ github.repository }}
-          run-id: ${{ github.event.workflow_run.id || inputs.source_run_id || '51568415678' }}
+          run-id: ${{ github.event.workflow_run.id || inputs.source_run_id || '51590958685' }}
           pattern: rax3000m-25.12.7-fix-emmc-*
           merge-multiple: true
           path: artifacts/firmware
@@ -99,7 +99,7 @@ jobs:
       - name: Upload independent audit results
         uses: actions/upload-artifact@v4
         with:
-          name: rax3000m-independent-audit-${{ github.event.workflow_run.run_number || inputs.source_run_id || '70' }}
+          name: rax3000m-independent-audit-${{ github.event.workflow_run.run_number || inputs.source_run_id || '74' }}
           path: |
             SHA256SUMS.txt
             recovery-audit.json
