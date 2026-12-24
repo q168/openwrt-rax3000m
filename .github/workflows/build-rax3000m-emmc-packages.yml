@@ -581,19 +581,23 @@ jobs:
           extracted = Path("reports/recovery-fit-ramdisk.cpio")
           subprocess.run([dumpimage, "-T", "flat_dt", "-p", str(index), "-o", str(payload), str(image)], check=True)
           raw = payload.read_bytes()
+          print(f"Extracted FIT ramdisk payload: {len(raw)} bytes; FIT compression={compression}; prefix={raw[:8].hex()}")
           if compression == "lzma":
               decoded = lzma.decompress(raw, format=lzma.FORMAT_ALONE)
           elif compression == "gzip":
               decoded = gzip.decompress(raw)
           elif compression in ("none", "uncompressed"):
-              # OpenWrt pre-compresses initrd.cpio with xz before embedding.
-              if raw.startswith(bytes.fromhex("fd377a585a00")):
-                  decoded = lzma.decompress(raw, format=lzma.FORMAT_XZ)
-              else:
+              # OpenWrt pre-compresses initrd.cpio before embedding it in FIT.
+              # Depending on the host lzma utility, the stream may be XZ or
+              # legacy LZMA-alone despite the initrd.cpio.xz filename.
+              if raw.startswith((b"070701", b"070702")):
                   decoded = raw
+              else:
+                  decoded = lzma.decompress(raw, format=lzma.FORMAT_AUTO)
           else:
               raise SystemExit(f"Unsupported Recovery ramdisk compression: {compression}")
           extracted.write_bytes(decoded)
+          print(f"Decoded ramdisk payload: {len(decoded)} bytes; CPIO magic={decoded[:6]!r}")
           expected = Path("recovery-rootfs.cpio").read_bytes()
           if decoded != expected:
               raise SystemExit("FIT ramdisk contents do not match recovery-rootfs.cpio")
