@@ -59,6 +59,37 @@ INIT_SOURCE="$ROOT/target/linux/generic/other-files/init"
 test -s "$INIT_SOURCE"
 install -D -m 0755 "$INIT_SOURCE" "$RECOVERY_ROOT/init"
 
+# Match the official OpenWrt initramfs base device nodes. The external CPIO
+# path bypasses the normal initramfs-base-files.txt installation step.
+sudo install -d -o 0 -g 0 -m 0755 "$RECOVERY_ROOT/dev/pts"
+create_device_node() {
+  local name="$1" mode="$2" major="$3" minor="$4"
+  local path="$RECOVERY_ROOT/dev/$name"
+  if [[ -c "$path" ]]; then
+    return
+  fi
+  if [[ -e "$path" || -L "$path" ]]; then
+    sudo rm -f "$path"
+  fi
+  sudo mknod -m "$mode" "$path" c "$major" "$minor"
+}
+create_device_node console 600 5 1
+create_device_node null 666 1 3
+create_device_node zero 666 1 5
+create_device_node tty 666 5 0
+create_device_node tty0 660 4 0
+create_device_node tty1 660 4 1
+create_device_node random 666 1 8
+create_device_node urandom 666 1 9
+
+for node in console null zero tty tty0 tty1 random urandom; do
+  if [[ ! -c "$RECOVERY_ROOT/dev/$node" ]]; then
+    echo "::error::Official initramfs device node is missing: /dev/$node"
+    exit 1
+  fi
+done
+test -d "$RECOVERY_ROOT/dev/pts"
+
 # Fail early if the essential boot and remote-management files are absent.
 for required in \
   "$RECOVERY_ROOT/init" \
