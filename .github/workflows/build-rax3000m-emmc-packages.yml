@@ -552,7 +552,17 @@ jobs:
           MKIMAGE="staging_dir/host/bin/mkimage"
           test -x "$MKIMAGE"
           "$MKIMAGE" -l "$RECOVERY" | tee reports/recovery-fit-inspection.txt
-          python3 - "$RECOVERY" "$MKIMAGE" <<'PY'
+
+          # OpenWrt installs mkimage for FIT creation/listing, but does not
+          # install the separate dumpimage extractor into staging_dir/host/bin.
+          # Install the runner's extractor explicitly for payload verification.
+          sudo apt-get update
+          sudo apt-get install -y u-boot-tools
+          DUMPIMAGE="$(command -v dumpimage)"
+          test -x "$DUMPIMAGE"
+          dumpimage --version || true
+
+          python3 - "$RECOVERY" "$DUMPIMAGE" <<'PY'
           import gzip
           import lzma
           import re
