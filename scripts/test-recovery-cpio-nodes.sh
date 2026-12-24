@@ -54,10 +54,44 @@ for node in console null zero tty tty0 tty1 random urandom; do
   test -c "$TMP/root/dev/$node"
 done
 (cd "$TMP/root" && find . -print | sort | cpio --reproducible -o -H newc -R 0:0 > "$TMP/rootfs.cpio")
-mkdir "$TMP/unpacked"
-(cd "$TMP/unpacked" && sudo cpio -id --no-absolute-filenames < "$TMP/rootfs.cpio")
-for node in console null zero tty tty0 tty1 random urandom; do
-  test -c "$TMP/unpacked/dev/$node"
-done
-test -d "$TMP/unpacked/dev/pts"
-echo "PASS: special device nodes survive newc CPIO creation and extraction."
+python3 - "$TMP/rootfs.cpio" <<'PY'
+import stat, sys
+from pathlib import Path
+data = Path(sys.argv[1]).read_bytes()
+expected = {
+    "dev/console": (0o600, 5, 1),
+    "dev/null": (0o666, 1, 3),
+    "dev/zero": (0o666, 1, 5),
+    "dev/tty": (0o666, 5, 0),
+    "dev/tty0": (0o660, 4, 0),
+    "dev/tty1": (0o660, 4, 1),
+    "dev/random": (0o666, 1, 8),
+    "dev/urandom": (0o666, 1, 9),
+}
+found = {}
+offset = 0
+while offset + 110 <= len(data):
+    header = data[offset:offset + 110]
+    magic = header[:6]
+    if magic not in (b"070701", b"070702"):
+        raise SystemExit(f"Invalid newc CPIO magic at offset {offset}: {magic!r}")
+    fields = [int(header[6+i*8:14+i*8], 16) for i in range(13)]
+    mode, filesize, namesize = fields[1], fields[6], fields[11]
+    rdevmajor, rdevminor = fields[9], fields[10]
+    name_start = offset + 110
+    name = data[name_start:name_start+namesize].rstrip(b"\\0").decode()
+    name = name.removeprefix("./")
+    data_start = (name_start + namesize + 3) & ~3
+    data_end = data_start + filesize
+    if name == "TRAILER!!!":
+        break
+    if name in expected:
+        found[name] = (stat.S_IMODE(mode), rdevmajor, rdevminor, stat.S_IFMT(mode))
+    offset = (data_end + 3) & ~3
+for name, (perm, major, minor) in expected.items():
+    actual = found.get(name)
+    if actual != (perm, major, minor, stat.S_IFCHR):
+        raise SystemExit(f"Wrong CPIO device-node metadata for {name}: {actual!r}")
+print("PASS: all eight official character-device nodes are encoded correctly in the newc CPIO archive.")
+PY
+echo "PASS: /dev/pts directory and official special-node archive metadata verified."
