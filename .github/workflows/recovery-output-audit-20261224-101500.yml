@@ -8,7 +8,7 @@ on:
       - .github/workflows/recovery-output-audit-20261224-101500.yml
   workflow_run:
     workflows:
-      - Build CMCC RAX3000M
+      - Build RAX3000M eMMC firmware (custom packages)
     types:
       - completed
     branches:
