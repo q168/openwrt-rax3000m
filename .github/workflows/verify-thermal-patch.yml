@@ -1,0 +1,86 @@
+name: RAX3000M thermal patch self-test
+
+on:
+  push:
+    branches:
+      - feature/rax3000m-external-cpio-recovery
+    paths:
+      - ".github/workflows/verify-thermal-patch.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  thermal-patch:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout pinned OpenWrt source
+        uses: actions/checkout@v4
+        with:
+          repository: openwrt/openwrt
+          ref: 9b2171e9c4934faed2e074f9075c26686b55b505
+          path: openwrt
+          fetch-depth: 1
+      - name: Checkout project patch
+        uses: actions/checkout@v4
+        with:
+          repository: q168/openwrt-rax3000m
+          ref: feature/rax3000m-external-cpio-recovery
+          path: project
+          sparse-checkout: |
+            target/linux/mediatek/patches-6.12/117-complete-mt7981b-dtsi.patch
+          sparse-checkout-cone-mode: false
+      - name: Remove only Hot/Critical trips and validate patch application
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          source = Path("project/target/linux/mediatek/patches-6.12/117-complete-mt7981b-dtsi.patch")
+          text = source.read_text()
+          blocks = [
+              "+\t\t\t\tcpu_trip_crit: crit {\n"
+              "+\t\t\t\t\ttemperature = <125000>;\n"
+              "+\t\t\t\t\thysteresis = <2000>;\n"
+              "+\t\t\t\t\ttype = \"critical\";\n"
+              "+\t\t\t\t};\n"
+              "+\n",
+              "+\t\t\t\tcpu_trip_hot: hot {\n"
+              "+\t\t\t\t\ttemperature = <120000>;\n"
+              "+\t\t\t\t\thysteresis = <2000>;\n"
+              "+\t\t\t\t\ttype = \"hot\";\n"
+              "+\t\t\t\t};\n"
+              "+\n",
+          ]
+          for block in blocks:
+              if text.count(block) != 1:
+                  raise SystemExit("Expected exact Hot/Critical patch block exactly once")
+              pos = text.index(block)
+              hunk_start = text.rfind("@@ ", 0, pos)
+              header_end = text.find("\n", hunk_start)
+              header = text[hunk_start:header_end]
+              match = re.match(r"^(@@ -\d+(?:,\d+)? \+\d+,)(\d+)( @@.*)$", header)
+              if not match:
+                  raise SystemExit(f"Unsupported unified diff hunk header: {header}")
+              count = int(match.group(2)) - len(block.splitlines())
+              if count < 0:
+                  raise SystemExit("Invalid hunk line count")
+              new_header = match.group(1) + str(count) + match.group(3)
+              text = text[:hunk_start] + new_header + text[header_end:pos] + text[pos + len(block):]
+
+          for forbidden in ("cpu_trip_crit: crit", "cpu_trip_hot: hot", "temperature = <125000>;", "temperature = <120000>;"):
+              if forbidden in text:
+                  raise SystemExit(f"Forbidden thermal trip remains: {forbidden}")
+          for required in ("cpu_trip_active_high: active-high", "cpu_trip_active_med: active-med", "cpu_trip_active_low: active-low", "temperature = <115000>;", "temperature = <85000>;", "temperature = <60000>;"):
+              if required not in text:
+                  raise SystemExit(f"Required Active trip missing: {required}")
+
+          output = Path("thermal-filtered.patch")
+          output.write_text(text)
+          print("PASS: only Hot 120C and Critical 125C removed; Active 60/85/115C retained.")
+          PY
+          git -C openwrt apply --check ../thermal-filtered.patch
+          echo "PASS: filtered patch applies cleanly to the pinned OpenWrt source."
