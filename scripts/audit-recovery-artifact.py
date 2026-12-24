@@ -49,7 +49,7 @@ def parse_fdt(blob):
         token = struct.unpack_from(">I", structure, pos)[0]
         pos += 4
         if token == 1:  # FDT_BEGIN_NODE
-            end = structure.find(b"\\0", pos)
+            end = structure.find(b"\0", pos)
             if end < 0:
                 fail("Unterminated FDT node name")
             name = structure[pos:end].decode("utf-8", "replace")
@@ -70,7 +70,7 @@ def parse_fdt(blob):
             if len(value) != length or nameoff >= len(strings):
                 fail("Truncated or invalid FDT property")
             pos = (pos + length + 3) & ~3
-            end = strings.find(b"\\0", nameoff)
+            end = strings.find(b"\0", nameoff)
             if end < 0:
                 fail("Invalid FDT property-name offset")
             key = strings[nameoff:end].decode("utf-8", "replace")
@@ -87,7 +87,7 @@ def parse_fdt(blob):
 
 def prop_text(props, name):
     value = props.get(name, b"")
-    return value.split(b"\\0", 1)[0].decode("utf-8", "replace")
+    return value.split(b"\0", 1)[0].decode("utf-8", "replace")
 
 
 def prop_u32(props, name):
@@ -196,7 +196,7 @@ def verify_cpio(cpio, reports_dir):
         mode, filesize = fields[1], fields[6]
         rdevmajor, rdevminor, namesize = fields[9], fields[10], fields[11]
         name_start = offset + 110
-        name = cpio[name_start:name_start + namesize].rstrip(b"\\0").decode("utf-8", "replace")
+        name = cpio[name_start:name_start + namesize].rstrip(b"\0").decode("utf-8", "replace")
         name = name.removeprefix("./").lstrip("/")
         data_start = (name_start + namesize + 3) & ~3
         data_end = data_start + filesize
