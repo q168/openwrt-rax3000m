@@ -652,13 +652,21 @@ jobs:
           if not fdt_text.is_file() or fdt_text.stat().st_size == 0:
               raise SystemExit("DTC produced an empty base-DTB source file")
           dts = fdt_text.read_text()
-          for forbidden in ("cpu_trip_crit", "cpu_trip_hot", "temperature = <125000>", "temperature = <120000>"):
-              if forbidden in dts:
-                  raise SystemExit(f"Forbidden thermal trip remains in final FIT DTB: {forbidden}")
-          for required in ("cpu_trip_active_high", "cpu_trip_active_med", "cpu_trip_active_low", "temperature = <115000>", "temperature = <85000>", "temperature = <60000>"):
-              if required not in dts:
-                  raise SystemExit(f"Required Active thermal trip missing from final FIT DTB: {required}")
-          print("Verified final FIT DTB thermal trips: Active 60/85/115C only; Hot/Critical absent.")
+          # dtc prints DTB cell values in hexadecimal (for example 115000 = 0x1c138),
+          # so compare parsed numeric values rather than decimal source-DTS text.
+          temperatures = [
+              int(value, 0)
+              for value in re.findall(r"temperature\\s*=\\s*<\\s*(0x[0-9a-fA-F]+|[0-9]+)\\s*>", dts)
+          ]
+          expected_temperatures = [60000, 85000, 115000]
+          if sorted(temperatures) != expected_temperatures:
+              raise SystemExit(
+                  f"Unexpected CPU thermal trip temperatures in final FIT DTB: {temperatures}; "
+                  f"expected {expected_temperatures}"
+              )
+          if re.search(r"(?m)^\\s*(hot|crit)\\s*\\{", dts):
+              raise SystemExit("Forbidden Hot/Critical thermal trip node remains in final FIT DTB")
+          print("Verified final FIT DTB thermal trips numerically: Active 60/85/115C only; Hot/Critical absent.")
           PY
           sha256sum recovery-rootfs.cpio reports/recovery-fit-ramdisk.cpio | tee reports/recovery-fit-cpio-sha256.txt
           find "$OUT" -maxdepth 1 -type f -name '*sysupgrade.itb' -print -quit | grep -q .
