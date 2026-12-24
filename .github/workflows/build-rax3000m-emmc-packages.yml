@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: rax3000m-emmc-packages-${{ github.ref }}
+  group: rax3000m-emmc-packages-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
