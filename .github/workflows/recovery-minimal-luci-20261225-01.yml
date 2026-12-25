@@ -6,7 +6,7 @@ on:
     branches:
       - recovery-minimal-luci-20261225-01
     paths:
-      - ".github/workflows/build-rax3000m-emmc.yml"
+      - ".github/workflows/recovery-minimal-luci-20261225-01.yml"
       - "target/linux/mediatek/patches-6.12/117-complete-mt7981b-dtsi.patch"
       - "target/linux/mediatek/image/filogic.mk"
       - "target/linux/mediatek/dts/**"
@@ -202,11 +202,18 @@ jobs:
             exit 1
           fi
           if ! grep -Fxq 'CONFIG_PACKAGE_luci=y' .config; then
-            echo '::error::Requested LuCI package was removed by make defconfig.'
+            echo '::error::Requested LuCI core package was removed by make defconfig.'
             exit 1
           fi
-          if grep -Eq '^CONFIG_PACKAGE_luci-app-[^=]+=y
+          if grep -Eq '^CONFIG_PACKAGE_luci-app-[^=]+=y$' .config; then
+            echo '::error::Unexpected LuCI application package selected for Recovery.'
+            grep -E '^CONFIG_PACKAGE_luci-app-[^=]+=y$' .config
+            exit 1
+          fi
+
+          echo "===== RAX3000M configuration ====="
           grep -E '^CONFIG_TARGET_(mediatek|mediatek_filogic)' .config
+          grep -E '^CONFIG_PACKAGE_luci(=|[-_])' .config || true
 
           grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_cmcc_rax3000m=y$' .config
 
