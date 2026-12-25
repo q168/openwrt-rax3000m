@@ -190,7 +190,7 @@ jobs:
           # Build the device-specific initramfs recovery image.
           CONFIG_TARGET_ROOTFS_INITRAMFS=y
 
-          # Only intentional Recovery addition: LuCI core (no LuCI apps/plugins).
+          # Only intentional Recovery addition requested: LuCI core.
           CONFIG_PACKAGE_luci=y
           EOF
 
@@ -202,7 +202,7 @@ jobs:
             exit 1
           fi
           if ! grep -Fxq 'CONFIG_PACKAGE_luci=y' .config; then
-            echo '::error::LuCI core was removed by make defconfig.'
+            echo '::error::Requested LuCI package was removed by make defconfig.'
             exit 1
           fi
           if grep -Eq '^CONFIG_PACKAGE_luci-app-[^=]+=y
@@ -238,110 +238,14 @@ jobs:
             exit 1
           fi
           echo "[OK] Recovery image generated: $RECOVERY"
+          find "$OUT" -maxdepth 1 -type f -name '*sysupgrade.itb' -print -quit | grep -q .
+          find "$OUT" -maxdepth 1 -type f -name '*emmc*' -print -quit | grep -q .
 
-      - name: Upload firmware and eMMC boot artifacts
+      - name: Upload minimal Recovery image
         uses: actions/upload-artifact@v4
         with:
           name: rax3000m-minimal-recovery-luci-20261225-01-${{ github.run_number }}
           path: bin/targets/mediatek/filogic/*initramfs-recovery.itb
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14
- .config; then
-            echo '::error::Unexpected LuCI application/plugin selected in minimal Recovery.'
-            grep -E '^CONFIG_PACKAGE_luci-app-[^=]+=y
-
-          echo "===== RAX3000M configuration ====="
-          grep -E '^CONFIG_TARGET_(mediatek|mediatek_filogic)' .config
-
-          grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_cmcc_rax3000m=y$' .config
-
-          echo "RAX3000M target configuration verified."
-
-      - name: Download sources
-        run: |
-          make download -j"$(nproc)" V=s
-
-      - name: Build firmware
-        run: |
-          make -j"$(nproc)" V=s
-
-      - name: Check build outputs
-        shell: bash
-        run: |
-          set -euo pipefail
-          OUT="bin/targets/mediatek/filogic"
-          test -d "$OUT"
-          find "$OUT" -maxdepth 1 -type f -printf '%f\n' | sort
-
-          RECOVERY="$OUT/openwrt-mediatek-filogic-cmcc_rax3000m-initramfs-recovery.itb"
-          if [ ! -s "$RECOVERY" ]; then
-            echo '::error::Missing RAX3000M initramfs recovery image!'
-            echo 'Available image files:'
-            find "$OUT" -maxdepth 1 -type f -printf '%f\n' | sort
-            exit 1
-          fi
-          echo "[OK] Recovery image generated: $RECOVERY"
-          find "$OUT" -maxdepth 1 -type f -name '*sysupgrade.itb' -print -quit | grep -q .
-          find "$OUT" -maxdepth 1 -type f -name '*emmc*' -print -quit | grep -q .
-
-      - name: Upload firmware and eMMC boot artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: rax3000m-25.12.7-fix-emmc-${{ github.run_number }}
-          path: |
-            bin/targets/mediatek/filogic/*sysupgrade.itb
-            bin/targets/mediatek/filogic/*initramfs-recovery.itb
-            bin/targets/mediatek/filogic/*emmc*
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14
- .config
-            exit 1
-          fi
-
-          echo "===== RAX3000M configuration ====="
-          grep -E '^CONFIG_TARGET_(mediatek|mediatek_filogic)' .config
-
-          grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_cmcc_rax3000m=y$' .config
-
-          echo "RAX3000M target configuration verified."
-
-      - name: Download sources
-        run: |
-          make download -j"$(nproc)" V=s
-
-      - name: Build firmware
-        run: |
-          make -j"$(nproc)" V=s
-
-      - name: Check build outputs
-        shell: bash
-        run: |
-          set -euo pipefail
-          OUT="bin/targets/mediatek/filogic"
-          test -d "$OUT"
-          find "$OUT" -maxdepth 1 -type f -printf '%f\n' | sort
-
-          RECOVERY="$OUT/openwrt-mediatek-filogic-cmcc_rax3000m-initramfs-recovery.itb"
-          if [ ! -s "$RECOVERY" ]; then
-            echo '::error::Missing RAX3000M initramfs recovery image!'
-            echo 'Available image files:'
-            find "$OUT" -maxdepth 1 -type f -printf '%f\n' | sort
-            exit 1
-          fi
-          echo "[OK] Recovery image generated: $RECOVERY"
-          find "$OUT" -maxdepth 1 -type f -name '*sysupgrade.itb' -print -quit | grep -q .
-          find "$OUT" -maxdepth 1 -type f -name '*emmc*' -print -quit | grep -q .
-
-      - name: Upload firmware and eMMC boot artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: rax3000m-25.12.7-fix-emmc-${{ github.run_number }}
-          path: |
-            bin/targets/mediatek/filogic/*sysupgrade.itb
-            bin/targets/mediatek/filogic/*initramfs-recovery.itb
-            bin/targets/mediatek/filogic/*emmc*
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
