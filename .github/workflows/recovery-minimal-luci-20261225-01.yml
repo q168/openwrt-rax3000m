@@ -190,8 +190,14 @@ jobs:
           # Build the device-specific initramfs recovery image.
           CONFIG_TARGET_ROOTFS_INITRAMFS=y
 
-          # Only intentional Recovery addition requested: LuCI core.
-          CONFIG_PACKAGE_luci=y
+          # Minimal functional LuCI administration UI; avoid the luci/luci-light
+          # collections because they pull optional applications such as firewall
+          # and package-manager into the Recovery image.
+          CONFIG_PACKAGE_luci-base=y
+          CONFIG_PACKAGE_luci-mod-admin-full=y
+          CONFIG_PACKAGE_luci-theme-bootstrap=y
+          CONFIG_PACKAGE_uhttpd=y
+          CONFIG_PACKAGE_uhttpd-mod-ubus=y
           EOF
 
           rm -rf tmp/
@@ -201,10 +207,12 @@ jobs:
             echo '::error::Recovery image configuration was removed by make defconfig.'
             exit 1
           fi
-          if ! grep -Fxq 'CONFIG_PACKAGE_luci=y' .config; then
-            echo '::error::Requested LuCI core package was removed by make defconfig.'
-            exit 1
-          fi
+          for package in luci-base luci-mod-admin-full luci-theme-bootstrap uhttpd uhttpd-mod-ubus; do
+            if ! grep -Fxq "CONFIG_PACKAGE_${package}=y" .config; then
+              echo "::error::Required minimal LuCI component was removed: ${package}"
+              exit 1
+            fi
+          done
           if grep -Eq '^CONFIG_PACKAGE_luci-app-[^=]+=y$' .config; then
             echo '::error::Unexpected LuCI application package selected for Recovery.'
             grep -E '^CONFIG_PACKAGE_luci-app-[^=]+=y$' .config
@@ -213,7 +221,7 @@ jobs:
 
           echo "===== RAX3000M configuration ====="
           grep -E '^CONFIG_TARGET_(mediatek|mediatek_filogic)' .config
-          grep -E '^CONFIG_PACKAGE_luci(=|[-_])' .config || true
+          grep -E '^CONFIG_PACKAGE_(luci|uhttpd)' .config || true
 
           grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_cmcc_rax3000m=y$' .config
 
