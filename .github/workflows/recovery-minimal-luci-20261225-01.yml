@@ -205,9 +205,13 @@ jobs:
             echo '::error::Requested LuCI package was removed by make defconfig.'
             exit 1
           fi
-          if grep -Eq '^CONFIG_PACKAGE_luci-app-[^=]+=y
-          grep -E '^CONFIG_TARGET_(mediatek|mediatek_filogic)' .config
+          if grep -Eq '^CONFIG_PACKAGE_luci-app-[^=]+=y$' .config; then
+            echo '::error::Unexpected LuCI application package selected for Recovery.'
+            grep -E '^CONFIG_PACKAGE_luci-app-[^=]+=y$' .config
+            exit 1
+          fi
 
+          echo "===== RAX3000M configuration ====="
           grep -q '^CONFIG_TARGET_mediatek_filogic_DEVICE_cmcc_rax3000m=y$' .config
 
           echo "RAX3000M target configuration verified."
